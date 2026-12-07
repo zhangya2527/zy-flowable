@@ -1,0 +1,1 @@
+(window["webpackJsonp"]=window["webpackJsonp"]||[]).push([["chunk-2d0e26d3"],{"7f3a":function(e,a,l){"use strict";l.r(a),l.d(a,"classTypeOptions",(function(){return n}));var n=[{value:"A1",label:"A1"},{value:"A2",label:"A2"},{value:"B1",label:"B1"},{value:"B2",label:"B2"}]}}]);

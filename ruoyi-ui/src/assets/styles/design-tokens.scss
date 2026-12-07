@@ -1,0 +1,446 @@
+/**
+ * 企业级 UI 设计令牌与基础覆盖
+ * ------------------------------------------------------------------
+ * 作用域：仅对挂载 .flow-scope 的流程页面生效，不污染系统管理等其他模块。
+ * 依据：enterprise-ui-optimizer/references/design-tokens.md
+ * 口径：严格对齐规范（主色 #1677FF，8pt 间距，圆角 2/4/6/8）
+ *
+ * 使用方式：在页面根节点加 class="flow-scope"
+ *   <div class="app-container flow-scope">
+ * ------------------------------------------------------------------
+ */
+
+/* ============ 1. 令牌 ============ */
+.flow-scope {
+  /* 主色 */
+  --flc-primary: #1677ff;
+  --flc-primary-hover: #4096ff;
+  --flc-primary-active: #0958d9;
+  --flc-primary-bg: #e6f4ff;
+  --flc-primary-border: #91caff;
+
+  /* 状态色：浅底 + 深字 */
+  --flc-success: #52c41a;
+  --flc-success-bg: #f6ffed;
+  --flc-success-border: #b7eb8f;
+  --flc-success-text: #389e0d;
+
+  --flc-warning: #faad14;
+  --flc-warning-bg: #fffbe6;
+  --flc-warning-border: #ffe58f;
+  --flc-warning-text: #d48806;
+
+  --flc-error: #ff4d4f;
+  --flc-error-bg: #fff1f0;
+  --flc-error-border: #ffccc7;
+  --flc-error-text: #cf1322;
+
+  /* 灰阶 */
+  --flc-text-1: rgba(0, 0, 0, 0.88);
+  --flc-text-2: rgba(0, 0, 0, 0.65);
+  --flc-text-3: rgba(0, 0, 0, 0.45);
+  --flc-text-4: rgba(0, 0, 0, 0.25);
+  --flc-border: #d9d9d9;
+  --flc-split: #f0f0f0;
+  --flc-fill: #fafafa;
+  --flc-page-bg: #f0f2f5;
+  --flc-white: #ffffff;
+
+  /* 圆角 */
+  --flc-radius-sm: 2px;
+  --flc-radius-md: 4px;
+  --flc-radius-lg: 6px;
+  --flc-radius-card: 8px;
+
+  /* 阴影（极轻，禁止彩色阴影） */
+  --flc-shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02);
+  --flc-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.06);
+
+  /* 间距 */
+  --flc-space-1: 4px;
+  --flc-space-2: 8px;
+  --flc-space-3: 12px;
+  --flc-space-4: 16px;
+  --flc-space-5: 24px;
+  --flc-space-6: 32px;
+}
+
+/* ============ 2. 页面容器 ============ */
+/* 规范：页面左右留白 24（RuoYi 默认 20），底色 #F0F2F5
+   min-height 用 navbar 50 + tagsView 34 = 84 估算，避免内容不足一屏时下方露白 */
+.flow-scope.app-container {
+  padding: 24px;
+  min-height: calc(100vh - 84px);
+  background: var(--flc-page-bg);
+}
+
+/* ============ 3. 卡片 ============ */
+.flow-scope {
+  .el-card {
+    border: 1px solid var(--flc-split);
+    border-radius: var(--flc-radius-card);
+    box-shadow: var(--flc-shadow-card);
+
+    &:hover {
+      box-shadow: var(--flc-shadow-card);
+    }
+  }
+
+  .el-card__header {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--flc-split);
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--flc-text-1);
+  }
+
+  .el-card__body {
+    padding: 24px;
+  }
+}
+
+/* ============ 4. 搜索区 ============ */
+/* 规范：常用筛选 ≤4 个/行，查询/重置居右，控件高 32 */
+.flow-scope {
+  .flc-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    margin-bottom: 4px;
+
+    .el-form-item {
+      margin-right: 16px;
+      margin-bottom: 12px;
+    }
+
+    /* 操作按钮组靠右 */
+    .flc-search__actions {
+      margin-left: auto;
+      margin-right: 0;
+    }
+  }
+
+  .el-form-item__label {
+    color: var(--flc-text-2);
+    font-weight: 400;
+  }
+}
+
+/* ============ 5. 工具栏 ============ */
+/* 只收敛间距，不改 el-row 的布局方式（保留 clearfix + 右侧工具条 float） */
+.flow-scope {
+  .flc-toolbar {
+    margin-bottom: 16px;
+
+    .right-toolbar {
+      float: right;
+    }
+  }
+}
+
+/* ============ 6. 表格 ============ */
+/* 规范：表头 #FAFAFA / 500，行高 54（紧凑 46），分割线 #F0F0F0，数字等宽右对齐 */
+.flow-scope {
+  .el-table {
+    color: var(--flc-text-1);
+    font-size: 14px;
+
+    /* 表头 */
+    th.el-table__cell,
+    th {
+      height: 47px;
+      padding: 12px 0;
+      background-color: var(--flc-fill);
+      font-weight: 500;
+      font-size: 14px;
+      color: var(--flc-text-1);
+    }
+
+    /* 单元格 */
+    td.el-table__cell,
+    td {
+      padding: 16px 0;
+    }
+
+    .cell {
+      line-height: 22px;
+    }
+
+    /* 分割线统一为浅灰 */
+    &--border,
+    &--border::after,
+    &--border::before,
+    &--border .el-table__cell {
+      border-color: var(--flc-split);
+    }
+
+    &--border th.el-table__cell,
+    &--border td.el-table__cell {
+      border-right-color: var(--flc-split);
+      border-bottom-color: var(--flc-split);
+    }
+
+    /* 悬停与选中 */
+    tbody tr:hover > td.el-table__cell {
+      background-color: #f5f8ff;
+    }
+
+    .el-table__body tr.current-row > td.el-table__cell {
+      background-color: var(--flc-primary-bg);
+    }
+
+    /* 空态 */
+    .el-table__empty-text {
+      font-size: 14px;
+      color: var(--flc-text-3);
+      line-height: 22px;
+    }
+
+    /* 操作列文字按钮：统一 14，去掉 12px 的非标字号 */
+    .el-button--text {
+      padding: 0;
+      font-size: 14px;
+      font-weight: 400;
+
+      & + .el-button--text {
+        margin-left: 12px;
+      }
+    }
+  }
+}
+
+/* 数字列等宽右对齐（页面给列加 class-name="flc-num"） */
+.flow-scope .el-table .flc-num .cell {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ============ 7. 按钮 ============ */
+/* 规范：同一操作区主按钮 ≤1，控件高 32，正文 14 */
+.flow-scope {
+  .el-button {
+    border-radius: var(--flc-radius-md);
+    font-size: 14px;
+
+    &--primary {
+      background-color: var(--flc-primary);
+      border-color: var(--flc-primary);
+
+      &:hover,
+      &:focus {
+        background-color: var(--flc-primary-hover);
+        border-color: var(--flc-primary-hover);
+      }
+
+      &:active {
+        background-color: var(--flc-primary-active);
+        border-color: var(--flc-primary-active);
+      }
+
+      &.is-plain {
+        color: var(--flc-primary);
+        background: var(--flc-primary-bg);
+        border-color: var(--flc-primary-border);
+
+        &:hover,
+        &:focus {
+          color: var(--flc-white);
+          background: var(--flc-primary-hover);
+          border-color: var(--flc-primary-hover);
+        }
+      }
+    }
+
+    &--danger.is-plain {
+      color: var(--flc-error);
+      background: var(--flc-error-bg);
+      border-color: var(--flc-error-border);
+    }
+
+    /* mini（28px）与 small（32px）统一到 32，避免同页高低不齐 */
+    &--mini,
+    &--small {
+      height: 32px;
+      padding: 0 12px;
+      font-size: 14px;
+      line-height: 30px;
+    }
+
+    &--mini.is-round,
+    &--small.is-round {
+      padding: 0 16px;
+    }
+
+    /* text 按钮不参与高度约束 */
+    &--text {
+      height: auto;
+      padding: 0;
+      line-height: 22px;
+    }
+  }
+}
+
+/* ============ 8. 状态标签 ============ */
+/* 规范：浅底 + 深字 + 同色点，圆角 2，字号 12 */
+.flow-scope {
+  .flc-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 20px;
+    border-radius: var(--flc-radius-sm);
+    white-space: nowrap;
+
+    &::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      margin-right: 4px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    &--primary {
+      color: var(--flc-primary);
+      background: var(--flc-primary-bg);
+    }
+
+    &--success {
+      color: var(--flc-success-text);
+      background: var(--flc-success-bg);
+    }
+
+    &--warning {
+      color: var(--flc-warning-text);
+      background: var(--flc-warning-bg);
+    }
+
+    &--error {
+      color: var(--flc-error-text);
+      background: var(--flc-error-bg);
+    }
+
+    &--default {
+      color: var(--flc-text-2);
+      background: #f5f5f5;
+    }
+
+    /* 无圆点变体：用于纯计数/版本号 */
+    &--plain::before {
+      display: none;
+    }
+  }
+
+  /* el-tag 收敛到规范观感 */
+  .el-tag {
+    border-radius: var(--flc-radius-sm);
+    font-size: 12px;
+
+    &--info {
+      color: var(--flc-text-2);
+      background: #f5f5f5;
+      border-color: var(--flc-split);
+    }
+  }
+}
+
+/* ============ 9. 辅助文字 ============ */
+.flow-scope {
+  .flc-sub {
+    margin-left: 8px;
+    font-size: 12px;
+    color: var(--flc-text-3);
+  }
+
+  .flc-title {
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 24px;
+    color: var(--flc-text-1);
+  }
+
+  .flc-label {
+    color: var(--flc-text-2);
+  }
+}
+
+/* ============ 10. 分页 ============ */
+/* 规范：右下对齐，与表格间距 16（RuoYi 默认 20） */
+.flow-scope {
+  .pagination-container {
+    margin-top: 16px;
+  }
+
+  .el-pagination {
+    display: flex;
+    align-items: center;
+    padding: 0;
+    font-weight: 400;
+    color: var(--flc-text-2);
+
+    .btn-prev,
+    .btn-next,
+    .el-pager li {
+      border-radius: var(--flc-radius-md);
+    }
+
+    .el-pager li.is-active {
+      color: var(--flc-white);
+      background-color: var(--flc-primary);
+    }
+
+    .el-pagination__total,
+    .el-pagination__sizes {
+      margin-right: 8px;
+    }
+  }
+}
+
+/* ============ 11. 弹窗 ============ */
+.flow-scope {
+  .el-dialog {
+    border-radius: var(--flc-radius-card);
+    overflow: hidden;
+  }
+
+  .el-dialog__header {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--flc-split);
+
+    .el-dialog__title {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--flc-text-1);
+    }
+  }
+
+  .el-dialog__body {
+    padding: 24px;
+    color: var(--flc-text-1);
+  }
+
+  .el-dialog__footer {
+    padding: 12px 24px 16px;
+    border-top: 1px solid var(--flc-split);
+  }
+}
+
+/* ============ 12. 详情页 ============ */
+.flow-scope {
+  .flc-detail {
+    margin: 0 auto;
+  }
+
+  .flc-detail__section {
+    padding: 24px;
+    background: var(--flc-white);
+    border: 1px solid var(--flc-split);
+    border-radius: var(--flc-radius-card);
+  }
+
+  .flc-alert-gap {
+    margin-bottom: 16px;
+  }
+}

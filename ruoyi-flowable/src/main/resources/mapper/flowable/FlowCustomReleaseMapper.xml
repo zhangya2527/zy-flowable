@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.FlowCustomReleaseMapper">
+
+    <resultMap type="com.ruoyi.flowable.domain.FlowCustomRelease" id="FlowCustomReleaseResult">
+        <id     property="releaseId"     column="release_id"/>
+        <result property="configId"      column="config_id"/>
+        <result property="procDefKey"    column="proc_def_key"/>
+        <result property="version"       column="version"/>
+        <result property="schemaVersion" column="schema_version"/>
+        <result property="status"        column="status"/>
+        <result property="packageJson"   column="package_json"/>
+        <result property="generatedFiles" column="generated_files"/>
+        <result property="checksum"      column="checksum"/>
+        <result property="publishBy"     column="publish_by"/>
+        <result property="publishTime"   column="publish_time"/>
+        <result property="delFlag"       column="del_flag"/>
+        <result property="createBy"      column="create_by"/>
+        <result property="createTime"    column="create_time"/>
+        <result property="updateBy"      column="update_by"/>
+        <result property="updateTime"    column="update_time"/>
+        <result property="remark"        column="remark"/>
+    </resultMap>
+
+    <sql id="selectFlowCustomReleaseVo">
+        select release_id, config_id, proc_def_key, version, schema_version, status,
+               package_json, generated_files, checksum, publish_by, publish_time,
+               del_flag, create_by, create_time, update_by, update_time, remark
+        from flow_custom_release
+    </sql>
+
+    <select id="selectById" parameterType="Long" resultMap="FlowCustomReleaseResult">
+        <include refid="selectFlowCustomReleaseVo"/>
+        where del_flag = '0' and release_id = #{releaseId}
+    </select>
+
+    <select id="selectLatestByConfigId" parameterType="Long" resultMap="FlowCustomReleaseResult">
+        <include refid="selectFlowCustomReleaseVo"/>
+        where del_flag = '0' and config_id = #{configId}
+        order by version desc, release_id desc limit 1
+    </select>
+
+    <select id="selectByConfigIdAndVersion" resultMap="FlowCustomReleaseResult">
+        <include refid="selectFlowCustomReleaseVo"/>
+        where del_flag = '0' and config_id = #{configId} and version = #{version}
+    </select>
+
+    <select id="selectByConfigId" parameterType="Long" resultMap="FlowCustomReleaseResult">
+        <include refid="selectFlowCustomReleaseVo"/>
+        where del_flag = '0' and config_id = #{configId}
+        order by version desc
+    </select>
+
+    <insert id="insert" parameterType="com.ruoyi.flowable.domain.FlowCustomRelease"
+            useGeneratedKeys="true" keyProperty="releaseId">
+        insert into flow_custom_release
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="configId != null">config_id,</if>
+            <if test="procDefKey != null">proc_def_key,</if>
+            <if test="version != null">version,</if>
+            <if test="schemaVersion != null">schema_version,</if>
+            <if test="status != null">status,</if>
+            <if test="packageJson != null">package_json,</if>
+            <if test="generatedFiles != null">generated_files,</if>
+            <if test="checksum != null">checksum,</if>
+            <if test="publishBy != null">publish_by,</if>
+            <if test="publishTime != null">publish_time,</if>
+            <if test="createBy != null">create_by,</if>
+            <if test="createTime != null">create_time,</if>
+            <if test="remark != null">remark,</if>
+            del_flag
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            <if test="configId != null">#{configId},</if>
+            <if test="procDefKey != null">#{procDefKey},</if>
+            <if test="version != null">#{version},</if>
+            <if test="schemaVersion != null">#{schemaVersion},</if>
+            <if test="status != null">#{status},</if>
+            <if test="packageJson != null">#{packageJson},</if>
+            <if test="generatedFiles != null">#{generatedFiles},</if>
+            <if test="checksum != null">#{checksum},</if>
+            <if test="publishBy != null">#{publishBy},</if>
+            <if test="publishTime != null">#{publishTime},</if>
+            <if test="createBy != null">#{createBy},</if>
+            <if test="createTime != null">#{createTime},</if>
+            <if test="remark != null">#{remark},</if>
+            '0'
+        </trim>
+    </insert>
+
+    <update id="updateStatus">
+        update flow_custom_release
+        set status = #{status}, update_by = #{updateBy}, update_time = now()
+        where del_flag = '0' and release_id = #{releaseId}
+    </update>
+
+    <update id="updateGeneratedFiles">
+        update flow_custom_release
+        set generated_files = #{generatedFiles}, update_by = #{updateBy}, update_time = now()
+        where del_flag = '0' and release_id = #{releaseId}
+    </update>
+</mapper>

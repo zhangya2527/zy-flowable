@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.FlowCustomNodeConfigMapper">
+
+    <resultMap type="com.ruoyi.flowable.domain.FlowCustomNodeConfig" id="FlowCustomNodeConfigResult">
+        <id     property="nodeConfigId"     column="node_config_id"/>
+        <result property="configId"         column="config_id"/>
+        <result property="procDefKey"       column="proc_def_key"/>
+        <result property="nodeKey"          column="node_key"/>
+        <result property="nodeName"         column="node_name"/>
+        <result property="alias"            column="alias"/>
+        <result property="tableName"        column="table_name"/>
+        <result property="nodeCategory"     column="node_category"/>
+        <result property="customCode"       column="custom_code"/>
+        <result property="customPage"       column="custom_page"/>
+        <result property="customPrint"      column="custom_print"/>
+        <result property="pageTitle"        column="page_title"/>
+        <result property="description"      column="description"/>
+        <result property="paramsJson"       column="params_json"/>
+        <result property="fieldSchemaJson"  column="field_schema_json"/>
+        <result property="childrenJson"     column="children_json"/>
+        <result property="approvalRulesJson" column="approval_rules_json"/>
+        <result property="basicJson"        column="basic_json"/>
+        <result property="sortNum"          column="sort_num"/>
+        <result property="status"           column="status"/>
+        <result property="version"          column="version"/>
+        <result property="delFlag"          column="del_flag"/>
+        <result property="createBy"         column="create_by"/>
+        <result property="createTime"       column="create_time"/>
+        <result property="updateBy"         column="update_by"/>
+        <result property="updateTime"       column="update_time"/>
+        <result property="remark"           column="remark"/>
+    </resultMap>
+
+    <sql id="selectFlowCustomNodeVo">
+        select node_config_id, config_id, proc_def_key, node_key, node_name, `alias`, table_name,
+               node_category, custom_code, custom_page, custom_print, page_title, description,
+               params_json, field_schema_json, children_json, approval_rules_json, basic_json,
+               sort_num, status, version, del_flag, create_by, create_time, update_by, update_time, remark
+        from flow_custom_node_config
+    </sql>
+
+    <select id="selectById" parameterType="Long" resultMap="FlowCustomNodeConfigResult">
+        <include refid="selectFlowCustomNodeVo"/>
+        where del_flag = '0' and node_config_id = #{nodeConfigId}
+    </select>
+
+    <select id="selectByConfigId" parameterType="Long" resultMap="FlowCustomNodeConfigResult">
+        <include refid="selectFlowCustomNodeVo"/>
+        where del_flag = '0' and config_id = #{configId}
+        order by sort_num, node_config_id
+    </select>
+
+    <select id="selectByConfigIdAndNodeKey" resultMap="FlowCustomNodeConfigResult">
+        <include refid="selectFlowCustomNodeVo"/>
+        where del_flag = '0' and config_id = #{configId} and node_key = #{nodeKey}
+        order by node_config_id desc limit 1
+    </select>
+
+    <select id="selectPublishedByProcDefKeyAndNodeKey" resultMap="FlowCustomNodeConfigResult">
+        <include refid="selectFlowCustomNodeVo"/>
+        where del_flag = '0' and status = 'published'
+          and proc_def_key = #{procDefKey} and node_key = #{nodeKey}
+        order by version desc, node_config_id desc limit 1
+    </select>
+
+    <select id="checkAliasUnique" resultType="int">
+        select count(1) from flow_custom_node_config
+        where del_flag = '0' and config_id = #{configId} and `alias` = #{alias}
+        <if test="excludeId != null"> and node_config_id != #{excludeId}</if>
+    </select>
+
+    <insert id="insert" parameterType="com.ruoyi.flowable.domain.FlowCustomNodeConfig"
+            useGeneratedKeys="true" keyProperty="nodeConfigId">
+        insert into flow_custom_node_config
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="configId != null">config_id,</if>
+            <if test="procDefKey != null">proc_def_key,</if>
+            <if test="nodeKey != null">node_key,</if>
+            <if test="nodeName != null">node_name,</if>
+            <if test="alias != null">`alias`,</if>
+            <if test="tableName != null">table_name,</if>
+            <if test="nodeCategory != null">node_category,</if>
+            <if test="customCode != null">custom_code,</if>
+            <if test="customPage != null">custom_page,</if>
+            <if test="customPrint != null">custom_print,</if>
+            <if test="pageTitle != null">page_title,</if>
+            <if test="description != null">description,</if>
+            <if test="paramsJson != null">params_json,</if>
+            <if test="fieldSchemaJson != null">field_schema_json,</if>
+            <if test="childrenJson != null">children_json,</if>
+            <if test="approvalRulesJson != null">approval_rules_json,</if>
+            <if test="basicJson != null">basic_json,</if>
+            <if test="sortNum != null">sort_num,</if>
+            <if test="status != null">status,</if>
+            <if test="version != null">version,</if>
+            <if test="createBy != null">create_by,</if>
+            <if test="createTime != null">create_time,</if>
+            <if test="remark != null">remark,</if>
+            del_flag
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            <if test="configId != null">#{configId},</if>
+            <if test="procDefKey != null">#{procDefKey},</if>
+            <if test="nodeKey != null">#{nodeKey},</if>
+            <if test="nodeName != null">#{nodeName},</if>
+            <if test="alias != null">#{alias},</if>
+            <if test="tableName != null">#{tableName},</if>
+            <if test="nodeCategory != null">#{nodeCategory},</if>
+            <if test="customCode != null">#{customCode},</if>
+            <if test="customPage != null">#{customPage},</if>
+            <if test="customPrint != null">#{customPrint},</if>
+            <if test="pageTitle != null">#{pageTitle},</if>
+            <if test="description != null">#{description},</if>
+            <if test="paramsJson != null">#{paramsJson},</if>
+            <if test="fieldSchemaJson != null">#{fieldSchemaJson},</if>
+            <if test="childrenJson != null">#{childrenJson},</if>
+            <if test="approvalRulesJson != null">#{approvalRulesJson},</if>
+            <if test="basicJson != null">#{basicJson},</if>
+            <if test="sortNum != null">#{sortNum},</if>
+            <if test="status != null">#{status},</if>
+            <if test="version != null">#{version},</if>
+            <if test="createBy != null">#{createBy},</if>
+            <if test="createTime != null">#{createTime},</if>
+            <if test="remark != null">#{remark},</if>
+            '0'
+        </trim>
+    </insert>
+
+    <update id="update" parameterType="com.ruoyi.flowable.domain.FlowCustomNodeConfig">
+        update flow_custom_node_config
+        <trim prefix="SET" suffixOverrides=",">
+            <if test="nodeName != null">node_name = #{nodeName},</if>
+            <if test="alias != null">`alias` = #{alias},</if>
+            <if test="tableName != null">table_name = #{tableName},</if>
+            <if test="nodeCategory != null">node_category = #{nodeCategory},</if>
+            <if test="customCode != null">custom_code = #{customCode},</if>
+            <if test="customPage != null">custom_page = #{customPage},</if>
+            <if test="customPrint != null">custom_print = #{customPrint},</if>
+            <if test="pageTitle != null">page_title = #{pageTitle},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="paramsJson != null">params_json = #{paramsJson},</if>
+            <if test="fieldSchemaJson != null">field_schema_json = #{fieldSchemaJson},</if>
+            <if test="childrenJson != null">children_json = #{childrenJson},</if>
+            <if test="approvalRulesJson != null">approval_rules_json = #{approvalRulesJson},</if>
+            <if test="basicJson != null">basic_json = #{basicJson},</if>
+            <if test="sortNum != null">sort_num = #{sortNum},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="version != null">version = #{version},</if>
+            <if test="updateBy != null">update_by = #{updateBy},</if>
+            <if test="updateTime != null">update_time = #{updateTime},</if>
+            <if test="remark != null">remark = #{remark},</if>
+        </trim>
+        where del_flag = '0' and node_config_id = #{nodeConfigId}
+    </update>
+
+    <update id="updateStatus">
+        update flow_custom_node_config
+        set status = #{status}, update_by = #{updateBy}, update_time = now()
+        where del_flag = '0' and config_id = #{configId}
+    </update>
+
+    <update id="deleteByConfigId">
+        update flow_custom_node_config
+        set del_flag = '2', update_by = #{updateBy}, update_time = now()
+        where del_flag = '0' and config_id = #{configId}
+    </update>
+
+    <update id="deleteById">
+        update flow_custom_node_config
+        set del_flag = '2', update_by = #{updateBy}, update_time = now()
+        where del_flag = '0' and node_config_id = #{nodeConfigId}
+    </update>
+</mapper>

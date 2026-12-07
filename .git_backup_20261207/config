@@ -1,0 +1,16 @@
+[core]
+	repositoryformatversion = 0
+	filemode = false
+	bare = false
+	logallrefupdates = true
+	symlinks = false
+	ignorecase = true
+[remote "origin"]
+	url = https://github.com/zhangya2527/zy-flowable.git
+	fetch = +refs/heads/master:refs/remotes/origin/master
+[branch "main"]
+	remote = origin
+	merge = refs/heads/master
+[user]
+	name = zhangya2527
+	email = zhangya2527@users.noreply.github.com
