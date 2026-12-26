@@ -129,6 +129,9 @@ public interface SysUserMapper
      */
     public SysUser checkUserNameUnique(String userName);
 
+    /** 根据企业微信ID查询用户信息 */
+    public SysUser checkWecomIdUnique(String wecomId);
+
     /**
      * 校验手机号码是否唯一
      *

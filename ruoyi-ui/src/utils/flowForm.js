@@ -117,6 +117,8 @@ export function buildHistoryReferenceList (flowRecordList) {
     else if (type === '5') { result = '转办'; resultType = 'warning' }
     else if (type === '8') { result = '加签'; resultType = 'warning' }
     else if (type === '7') { result = '沟通'; resultType = 'info' }
+    else if (type === '11' || commentText === '申请人重新提交') { result = '重新提交'; resultType = 'primary' }
+    else if (type === '12' || commentText === '已知会') { result = '已知会'; resultType = 'info' }
     else if (item.finishTime) { result = '通过'; resultType = 'success' }
     return {
       taskName: item.taskName || '—',

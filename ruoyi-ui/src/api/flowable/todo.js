@@ -167,3 +167,12 @@ export function taskStatus(taskId) {
     params: { taskId: taskId }
   })
 }
+
+// 中止流程（仅驳回到起始节点时可用，幂等）
+export function abortProcess(data) {
+  return request({
+    url: '/flowable/task/abortProcess',
+    method: 'post',
+    data: data
+  })
+}

@@ -64,6 +64,12 @@ public class FlowProcInsInfoVo {
     @ApiModelProperty("发起公司（部门树的顶级节点）名称")
     private String startCompanyName;
 
+    @ApiModelProperty("发起时确认的职位身份（公司-部门-职位）")
+    private String startIdentity;
+
+    @ApiModelProperty("发起时确认的职位名称")
+    private String startPositionName;
+
     @ApiModelProperty("发起时间；发起页返回当前时间")
     private Date startTime;
 

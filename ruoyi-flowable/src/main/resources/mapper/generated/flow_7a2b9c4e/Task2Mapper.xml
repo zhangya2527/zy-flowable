@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.generated.a1.flow_7a2b9c4e.task_2.mapper.Task2Mapper">
+    <insert id="insert" parameterType="com.ruoyi.flowable.generated.a1.flow_7a2b9c4e.task_2.domain.dto.Task2Dto">
+        insert into `task_2` (`apply_no`, `applicant`, `dept_name`, `apply_date`, `amount`, `reason`, `attachment`, `remark`)
+        values (#{applyNo}, #{applicant}, #{deptName}, #{applyDate}, #{amount}, #{reason}, #{attachment}, #{remark})
+    </insert>
+</mapper>

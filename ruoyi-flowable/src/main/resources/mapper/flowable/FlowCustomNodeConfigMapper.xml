@@ -14,7 +14,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="tableName"        column="table_name"/>
         <result property="nodeCategory"     column="node_category"/>
         <result property="customCode"       column="custom_code"/>
+        <result property="customCodeName"   column="custom_code_name"/>
         <result property="customPage"       column="custom_page"/>
+        <result property="customPageName"   column="custom_page_name"/>
         <result property="customPrint"      column="custom_print"/>
         <result property="pageTitle"        column="page_title"/>
         <result property="description"      column="description"/>
@@ -36,7 +38,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <sql id="selectFlowCustomNodeVo">
         select node_config_id, config_id, proc_def_key, node_key, node_name, `alias`, table_name,
-               node_category, custom_code, custom_page, custom_print, page_title, description,
+               node_category, custom_code, custom_code_name, custom_page, custom_page_name, custom_print, page_title, description,
                params_json, field_schema_json, children_json, approval_rules_json, basic_json,
                sort_num, status, version, del_flag, create_by, create_time, update_by, update_time, remark
         from flow_custom_node_config
@@ -66,6 +68,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by version desc, node_config_id desc limit 1
     </select>
 
+    <select id="selectEffectiveByProcDefKeyAndNodeKey" resultMap="FlowCustomNodeConfigResult">
+        <include refid="selectFlowCustomNodeVo"/>
+        where del_flag = '0'
+          and proc_def_key = #{procDefKey} and node_key = #{nodeKey}
+        order by (status = 'published') desc, node_config_id desc limit 1
+    </select>
+
     <select id="checkAliasUnique" resultType="int">
         select count(1) from flow_custom_node_config
         where del_flag = '0' and config_id = #{configId} and `alias` = #{alias}
@@ -84,7 +93,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="tableName != null">table_name,</if>
             <if test="nodeCategory != null">node_category,</if>
             <if test="customCode != null">custom_code,</if>
+            <if test="customCodeName != null">custom_code_name,</if>
             <if test="customPage != null">custom_page,</if>
+            <if test="customPageName != null">custom_page_name,</if>
             <if test="customPrint != null">custom_print,</if>
             <if test="pageTitle != null">page_title,</if>
             <if test="description != null">description,</if>
@@ -110,7 +121,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="tableName != null">#{tableName},</if>
             <if test="nodeCategory != null">#{nodeCategory},</if>
             <if test="customCode != null">#{customCode},</if>
+            <if test="customCodeName != null">#{customCodeName},</if>
             <if test="customPage != null">#{customPage},</if>
+            <if test="customPageName != null">#{customPageName},</if>
             <if test="customPrint != null">#{customPrint},</if>
             <if test="pageTitle != null">#{pageTitle},</if>
             <if test="description != null">#{description},</if>
@@ -137,7 +150,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="tableName != null">table_name = #{tableName},</if>
             <if test="nodeCategory != null">node_category = #{nodeCategory},</if>
             <if test="customCode != null">custom_code = #{customCode},</if>
+            <if test="customCodeName != null">custom_code_name = #{customCodeName},</if>
             <if test="customPage != null">custom_page = #{customPage},</if>
+            <if test="customPageName != null">custom_page_name = #{customPageName},</if>
             <if test="customPrint != null">custom_print = #{customPrint},</if>
             <if test="pageTitle != null">page_title = #{pageTitle},</if>
             <if test="description != null">description = #{description},</if>

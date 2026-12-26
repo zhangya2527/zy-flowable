@@ -57,6 +57,27 @@ public interface IFlowNodeService {
     boolean hasAssigneeConfig(String procDefKey, String nodeKey);
 
     /**
+     * 判断节点是否配置为「发起人办理」（initiator 类型）。
+     * 此类节点（如「填写申请」）在流程发起时应自动跳过（表单已在发起时填写），
+     * 仅在被驳回退回时才需要停在发起人处重新办理。
+     *
+     * @param procDefKey 流程定义KEY
+     * @param nodeKey    节点KEY
+     * @return true 表示发起人办理节点
+     */
+    boolean isInitiatorNode(String procDefKey, String nodeKey);
+
+    /**
+     * 判断节点是否在流程节点配置中被设置为「知会节点」。
+     * 判定来源为流程界面配置（flow_custom_node_config.node_category），优先已发布版本。
+     *
+     * @param procDefKey 流程定义KEY
+     * @param nodeKey    节点KEY
+     * @return true 表示知会节点
+     */
+    boolean isNotifyNode(String procDefKey, String nodeKey);
+
+    /**
      * 审批人候选用户
      */
     List<FlowUserOptionDto> listUserOptions(String keyword);

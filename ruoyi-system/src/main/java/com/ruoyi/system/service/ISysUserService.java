@@ -2,6 +2,7 @@ package com.ruoyi.system.service;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import com.ruoyi.common.core.domain.entity.SysUser;
 
 /**
@@ -18,6 +19,13 @@ public interface ISysUserService
      * @return 用户信息集合信息
      */
     public List<SysUser> selectUserList(SysUser user);
+
+    /**
+     * 查询用户管理左侧组织机构树（复用最新组织树结构，并附加用户筛选映射字段）
+     *
+     * @return 四层组织树节点列表（company/dept/position/user）
+     */
+    public List<Map<String, Object>> selectUserOrgTree();
 
     /**
      * 根据条件分页查询已分配用户角色列表
@@ -74,6 +82,9 @@ public interface ISysUserService
      * @return 结果
      */
     public boolean checkUserNameUnique(SysUser user);
+
+    /** 校验企业微信ID是否唯一 */
+    public boolean checkWecomIdUnique(SysUser user);
 
     /**
      * 校验手机号码是否唯一

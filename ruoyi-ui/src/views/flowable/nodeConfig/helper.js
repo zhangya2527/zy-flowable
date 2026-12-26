@@ -10,6 +10,7 @@
 export const CATEGORY_LABEL = {
   start: '开始',
   approval: '审批',
+  notify: '知会',
   condition: '条件',
   auto: '自动',
   end: '结束'
@@ -19,6 +20,7 @@ export const CATEGORY_LABEL = {
 export const CATEGORY_TAG_TYPE = {
   start: 'info',
   approval: 'primary',
+  notify: 'info',
   condition: 'warning',
   auto: 'success',
   end: 'info'
@@ -61,8 +63,6 @@ export function buildNodeInfo(diagramNode, flow) {
     passRate: '100',
     assigneeScope: 'role',
     assigneeNames: diagramNode.assigneeText ? [diagramNode.assigneeText] : [],
-    remindHours: '',
-    remindWay: ['站内信'],
     fields: []
   }
 }

@@ -32,13 +32,32 @@ public class SysUser extends BaseEntity
     @Excel(name = "部门编号", type = Type.IMPORT)
     private Long deptId;
 
-    /** 用户账号 */
-    @Excel(name = "登录名称")
+    /** 员工工号（登录账号） */
+    @Excel(name = "员工工号")
     private String userName;
 
-    /** 用户昵称 */
-    @Excel(name = "用户名称")
+    /** 员工姓名 */
+    @Excel(name = "员工姓名")
     private String nickName;
+
+    /** 英文名称（源系统员工列表） */
+    @Excel(name = "英文名称", type = Type.EXPORT)
+    private String enName;
+
+    /** 员工工号（源系统员工列表，与登录账号一致时同步存储） */
+    @Excel(name = "源系统员工工号", type = Type.EXPORT)
+    private String empNo;
+
+    /** 归属组织树节点ID（最新组织树） */
+    @Excel(name = "归属组织节点")
+    private String orgNodeId;
+
+    /** 默认职位ID（用户表单「默认职位」，独立于职位配置人员关系） */
+    private Long defaultPositionId;
+
+    /** 企业微信ID */
+    @Excel(name = "企业微信id")
+    private String wecomId;
 
     /** 用户邮箱 */
     @Excel(name = "用户邮箱")
@@ -93,6 +112,9 @@ public class SysUser extends BaseEntity
     /** 岗位组 */
     private Long[] postIds;
 
+    /** 职位ID列表（用户表单「职位」选择，对应 sys_position_user） */
+    private Long[] positionIds;
+
     /** 角色ID */
     private Long roleId;
 
@@ -141,6 +163,60 @@ public class SysUser extends BaseEntity
     public void setNickName(String nickName)
     {
         this.nickName = nickName;
+    }
+
+    @Size(min = 0, max = 64, message = "英文名称长度不能超过64个字符")
+    public String getEnName()
+    {
+        return enName;
+    }
+
+    public void setEnName(String enName)
+    {
+        this.enName = enName;
+    }
+
+    @Size(min = 0, max = 30, message = "员工工号长度不能超过30个字符")
+    public String getEmpNo()
+    {
+        return empNo;
+    }
+
+    public void setEmpNo(String empNo)
+    {
+        this.empNo = empNo;
+    }
+
+    @Size(min = 0, max = 64, message = "归属组织节点长度不能超过64个字符")
+    public String getOrgNodeId()
+    {
+        return orgNodeId;
+    }
+
+    public void setOrgNodeId(String orgNodeId)
+    {
+        this.orgNodeId = orgNodeId;
+    }
+
+    public Long getDefaultPositionId()
+    {
+        return defaultPositionId;
+    }
+
+    public void setDefaultPositionId(Long defaultPositionId)
+    {
+        this.defaultPositionId = defaultPositionId;
+    }
+
+    @Size(min = 0, max = 64, message = "企业微信id长度不能超过64个字符")
+    public String getWecomId()
+    {
+        return wecomId;
+    }
+
+    public void setWecomId(String wecomId)
+    {
+        this.wecomId = wecomId;
     }
 
     @Xss(message = "用户账号不能包含脚本字符")
@@ -300,6 +376,16 @@ public class SysUser extends BaseEntity
         this.postIds = postIds;
     }
 
+    public Long[] getPositionIds()
+    {
+        return positionIds;
+    }
+
+    public void setPositionIds(Long[] positionIds)
+    {
+        this.positionIds = positionIds;
+    }
+
     public Long getRoleId()
     {
         return roleId;
@@ -315,8 +401,10 @@ public class SysUser extends BaseEntity
         return new ToStringBuilder(this,ToStringStyle.MULTI_LINE_STYLE)
             .append("userId", getUserId())
             .append("deptId", getDeptId())
+            .append("orgNodeId", getOrgNodeId())
             .append("userName", getUserName())
             .append("nickName", getNickName())
+            .append("wecomId", getWecomId())
             .append("email", getEmail())
             .append("phonenumber", getPhonenumber())
             .append("sex", getSex())

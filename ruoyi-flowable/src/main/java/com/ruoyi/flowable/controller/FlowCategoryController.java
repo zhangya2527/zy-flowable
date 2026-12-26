@@ -117,6 +117,41 @@ public class FlowCategoryController extends BaseController
     }
 
     /**
+     * 查询分类下已关联的流程列表
+     */
+    @ApiOperation(value = "查询分类已关联流程")
+    @PreAuthorize("@ss.hasPermi('flowable:category:list')")
+    @GetMapping("/{categoryId}/procDefs")
+    public AjaxResult listProcDefs(@PathVariable("categoryId") Long categoryId)
+    {
+        return AjaxResult.success(flowCategoryService.listCategoryProcDefs(categoryId));
+    }
+
+    /**
+     * 给分类绑定流程（支持一分类多流程）
+     */
+    @ApiOperation(value = "绑定分类流程")
+    @PreAuthorize("@ss.hasPermi('flowable:category:edit')")
+    @Log(title = "流程分类", businessType = BusinessType.INSERT)
+    @PostMapping("/{categoryId}/procDefs")
+    public AjaxResult bindProcDef(@PathVariable("categoryId") Long categoryId, @RequestBody FlowCategory flowCategory)
+    {
+        return toAjax(flowCategoryService.bindCategoryProcDef(categoryId, flowCategory.getProcDefKey()));
+    }
+
+    /**
+     * 解除分类与流程的绑定
+     */
+    @ApiOperation(value = "解绑分类流程")
+    @PreAuthorize("@ss.hasPermi('flowable:category:edit')")
+    @Log(title = "流程分类", businessType = BusinessType.DELETE)
+    @DeleteMapping("/{categoryId}/procDefs/{procDefKey}")
+    public AjaxResult unbindProcDef(@PathVariable("categoryId") Long categoryId, @PathVariable("procDefKey") String procDefKey)
+    {
+        return toAjax(flowCategoryService.unbindCategoryProcDef(categoryId, procDefKey));
+    }
+
+    /**
      * 删除流程分类（级联删除下级）
      */
     @ApiOperation(value = "删除流程分类")

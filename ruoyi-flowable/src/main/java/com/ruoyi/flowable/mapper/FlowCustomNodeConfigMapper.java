@@ -20,6 +20,10 @@ public interface FlowCustomNodeConfigMapper
     FlowCustomNodeConfig selectPublishedByProcDefKeyAndNodeKey(@Param("procDefKey") String procDefKey,
                                                               @Param("nodeKey") String nodeKey);
 
+    /** 读取运行时生效的节点配置：优先已发布版本，其次最近一次保存的配置 */
+    FlowCustomNodeConfig selectEffectiveByProcDefKeyAndNodeKey(@Param("procDefKey") String procDefKey,
+                                                               @Param("nodeKey") String nodeKey);
+
     int checkAliasUnique(@Param("configId") Long configId, @Param("alias") String alias,
                          @Param("excludeId") Long excludeId);
 

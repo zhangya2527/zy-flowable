@@ -8,6 +8,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <id     property="configId"    column="config_id"    />
         <result property="configName"  column="config_name"  />
         <result property="platform"    column="platform"     />
+        <result property="modelType"   column="model_type"   />
         <result property="baseUrl"     column="base_url"     />
         <result property="model"       column="model"        />
         <result property="apiKey"      column="api_key"      />
@@ -22,7 +23,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 
     <sql id="selectAiModelConfigVo">
-        select config_id, config_name, platform, base_url, model, api_key, timeout,
+        select config_id, config_name, platform, model_type, base_url, model, api_key, timeout,
                is_default, status, remark, create_by, create_time, update_by, update_time
         from sys_ai_model_config
     </sql>
@@ -35,6 +36,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             </if>
             <if test="platform != null and platform != ''">
                 AND platform = #{platform}
+            </if>
+            <if test="modelType != null and modelType != ''">
+                AND model_type = #{modelType}
             </if>
             <if test="status != null and status != ''">
                 AND status = #{status}
@@ -51,6 +55,14 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <select id="selectDefaultConfig" resultMap="SysAiModelConfigResult">
         <include refid="selectAiModelConfigVo"/>
         where is_default = 'Y' and status = '0'
+        order by update_time desc, config_id desc
+        limit 1
+    </select>
+
+    <!-- 图片识别专用：取最近更新的启用视觉模型，不依赖全局默认标记，故不影响对话模型的默认配置 -->
+    <select id="selectVisionConfig" resultMap="SysAiModelConfigResult">
+        <include refid="selectAiModelConfigVo"/>
+        where model_type = 'vision' and status = '0'
         order by update_time desc, config_id desc
         limit 1
     </select>
@@ -83,6 +95,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         insert into sys_ai_model_config(
             <if test="configName != null and configName != ''">config_name,</if>
             <if test="platform != null and platform != ''">platform,</if>
+            model_type,
             <if test="baseUrl != null and baseUrl != ''">base_url,</if>
             <if test="model != null and model != ''">model,</if>
             <if test="apiKey != null and apiKey != ''">api_key,</if>
@@ -95,6 +108,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         )values(
             <if test="configName != null and configName != ''">#{configName},</if>
             <if test="platform != null and platform != ''">#{platform},</if>
+            <choose>
+                <when test="modelType != null and modelType != ''">#{modelType},</when>
+                <otherwise>'chat',</otherwise>
+            </choose>
             <if test="baseUrl != null and baseUrl != ''">#{baseUrl},</if>
             <if test="model != null and model != ''">#{model},</if>
             <if test="apiKey != null and apiKey != ''">#{apiKey},</if>
@@ -112,6 +129,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <set>
             <if test="configName != null and configName != ''">config_name = #{configName},</if>
             <if test="platform != null and platform != ''">platform = #{platform},</if>
+            <if test="modelType != null and modelType != ''">model_type = #{modelType},</if>
             <if test="baseUrl != null and baseUrl != ''">base_url = #{baseUrl},</if>
             <if test="model != null and model != ''">model = #{model},</if>
             <!-- 密钥留空表示不修改，避免前端脱敏值回写覆盖 -->

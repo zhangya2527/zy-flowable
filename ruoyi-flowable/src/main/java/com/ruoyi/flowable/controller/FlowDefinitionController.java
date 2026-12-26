@@ -167,6 +167,18 @@ public class FlowDefinitionController extends BaseController {
         return AjaxResult.success("导入成功");
     }
 
+    @ApiOperation(value = "获取当前用户后端自定义判断条件变量")
+    @GetMapping("/customVariables")
+    public AjaxResult customVariables(@RequestParam(value = "positionId", required = false) Long positionId) {
+        return AjaxResult.success(flowDefinitionService.getCustomVariables(positionId));
+    }
+
+    @ApiOperation(value = "获取当前登录人的流程起草身份列表")
+    @GetMapping("/startIdentities")
+    public AjaxResult startIdentities() {
+        return AjaxResult.success(flowDefinitionService.getStartIdentities());
+    }
+
     @ApiOperation(value = "发起流程")
     @Log(title = "发起流程", businessType = BusinessType.INSERT)
     @PostMapping("/start/{procDefId}")

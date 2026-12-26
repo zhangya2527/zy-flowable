@@ -7,8 +7,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     <resultMap type="SysUser" id="SysUserResult">
         <id     property="userId"        column="user_id"         />
         <result property="deptId"        column="dept_id"         />
+        <result property="orgNodeId"     column="org_node_id"     />
+        <result property="defaultPositionId" column="default_position_id" />
         <result property="userName"      column="user_name"       />
         <result property="nickName"      column="nick_name"       />
+        <result property="enName"        column="en_name"         />
+        <result property="empNo"         column="emp_no"          />
+        <result property="wecomId"       column="wecom_id"        />
         <result property="email"         column="email"           />
         <result property="phonenumber"   column="phonenumber"     />
         <result property="sex"           column="sex"             />
@@ -48,7 +53,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </resultMap>
 	
 	<sql id="selectUserVo">
-        select u.user_id, u.dept_id, u.user_name, u.nick_name, u.email, u.avatar, u.phonenumber, u.password, u.sex, u.status, u.del_flag, u.login_ip, u.login_date, u.pwd_update_date, u.create_by, u.create_time, u.update_by, u.update_time, u.remark, 
+        select u.user_id, u.dept_id, u.org_node_id, u.default_position_id, u.user_name, u.nick_name, u.en_name, u.emp_no, u.wecom_id, u.email, u.avatar, u.phonenumber, u.password, u.sex, u.status, u.del_flag, u.login_ip, u.login_date, u.pwd_update_date, u.create_by, u.create_time, u.update_by, u.update_time, u.remark,
         d.dept_id, d.parent_id, d.ancestors, d.dept_name, d.order_num, d.leader, d.status as dept_status,
         r.role_id, r.role_name, r.role_key, r.role_sort, r.data_scope, r.status as role_status
         from sys_user u
@@ -58,7 +63,25 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     </sql>
     
     <select id="selectUserList" parameterType="SysUser" resultMap="SysUserResult">
-		select u.user_id, u.dept_id, u.nick_name, u.user_name, u.email, u.avatar, u.phonenumber, u.sex, u.status, u.del_flag, u.login_ip, u.login_date, u.create_by, u.create_time, u.remark, d.dept_name, d.leader from sys_user u
+		WITH RECURSIVE comp AS (
+			SELECT id FROM org_company
+			WHERE 1 = 0
+			<if test="params.filterOrgNodeId != null and params.filterOrgNodeId != ''">
+				OR (LEFT(#{params.filterOrgNodeId}, 2) = 'c_'
+					AND id = CAST(SUBSTRING(#{params.filterOrgNodeId}, 3) AS UNSIGNED))
+			</if>
+			UNION ALL
+			SELECT c.id FROM org_company c INNER JOIN comp t ON c.parent_id = t.id
+		),
+		nodes AS (
+			SELECT CONCAT('p_', p.position_id) AS node_id FROM sys_position p
+			WHERE p.company_id IN (SELECT id FROM comp)
+			UNION
+			SELECT CONCAT('p_', p.position_id) AS node_id FROM sys_position p
+			INNER JOIN org_department d ON p.dept_id = d.id
+			WHERE d.company_id IN (SELECT id FROM comp)
+		)
+		select u.user_id, u.dept_id, u.org_node_id, u.default_position_id, u.nick_name, u.en_name, u.emp_no, u.user_name, u.wecom_id, u.email, u.avatar, u.phonenumber, u.sex, u.status, u.del_flag, u.login_ip, u.login_date, u.create_by, u.create_time, u.remark, d.dept_name, d.leader from sys_user u
 		left join sys_dept d on u.dept_id = d.dept_id
 		where u.del_flag = '0'
 		<if test="userId != null and userId != 0">
@@ -66,6 +89,18 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		</if>
 		<if test="userName != null and userName != ''">
 			AND u.user_name like concat('%', #{userName}, '%')
+		</if>
+		<if test="nickName != null and nickName != ''">
+			AND u.nick_name like concat('%', #{nickName}, '%')
+		</if>
+		<if test="enName != null and enName != ''">
+			AND u.en_name like concat('%', #{enName}, '%')
+		</if>
+		<if test="empNo != null and empNo != ''">
+			AND u.emp_no like concat('%', #{empNo}, '%')
+		</if>
+		<if test="wecomId != null and wecomId != ''">
+			AND u.wecom_id like concat('%', #{wecomId}, '%')
 		</if>
 		<if test="status != null and status != ''">
 			AND u.status = #{status}
@@ -81,6 +116,33 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		</if>
 		<if test="deptId != null and deptId != 0">
 			AND (u.dept_id = #{deptId} OR u.dept_id IN ( SELECT t.dept_id FROM sys_dept t WHERE find_in_set(#{deptId}, ancestors) ))
+		</if>
+		<if test="params.filterOrgNodeId != null and params.filterOrgNodeId != ''">
+			AND (
+				u.org_node_id = #{params.filterOrgNodeId}
+				OR (
+					LEFT(#{params.filterOrgNodeId}, 2) = 'c_'
+					AND u.org_node_id IN (SELECT node_id FROM nodes)
+				)
+				OR (
+					LEFT(#{params.filterOrgNodeId}, 2) = 'd_'
+					AND u.org_node_id IN (
+						SELECT CONCAT('p_', p.position_id) FROM sys_position p
+						WHERE p.dept_id = CAST(SUBSTRING(#{params.filterOrgNodeId}, 3) AS UNSIGNED)
+					)
+				)
+				OR (
+					LEFT(#{params.filterOrgNodeId}, 2) = 'u_'
+					AND u.org_node_id = CONCAT('p_', SUBSTRING_INDEX(SUBSTRING(#{params.filterOrgNodeId}, 3), '_', 1))
+				)
+				OR (
+					#{params.filterOrgNodeId} = 'unassigned'
+					AND u.org_node_id IN (
+						SELECT CONCAT('p_', p.position_id) FROM sys_position p
+						WHERE p.company_id NOT IN (SELECT id FROM org_company)
+					)
+				)
+			)
 		</if>
 		<!-- 数据范围过滤 -->
 		${params.dataScope}
@@ -135,6 +197,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 		select user_id, user_name from sys_user where user_name = #{userName} and del_flag = '0' limit 1
 	</select>
 	
+	<select id="checkWecomIdUnique" parameterType="String" resultMap="SysUserResult">
+		select user_id, wecom_id from sys_user where wecom_id = #{wecomId} and del_flag = '0' limit 1
+	</select>
+	
 	<select id="checkPhoneUnique" parameterType="String" resultMap="SysUserResult">
 		select user_id, phonenumber from sys_user where phonenumber = #{phonenumber} and del_flag = '0' limit 1
 	</select>
@@ -146,10 +212,15 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 	<insert id="insertUser" parameterType="SysUser" useGeneratedKeys="true" keyProperty="userId">
  		insert into sys_user(
  			<if test="userId != null and userId != 0">user_id,</if>
- 			<if test="deptId != null and deptId != 0">dept_id,</if>
- 			<if test="userName != null and userName != ''">user_name,</if>
- 			<if test="nickName != null and nickName != ''">nick_name,</if>
- 			<if test="email != null and email != ''">email,</if>
+			<if test="deptId != null and deptId != 0">dept_id,</if>
+			<if test="orgNodeId != null and orgNodeId != ''">org_node_id,</if>
+			<if test="defaultPositionId != null">default_position_id,</if>
+			<if test="userName != null and userName != ''">user_name,</if>
+			<if test="nickName != null and nickName != ''">nick_name,</if>
+			<if test="enName != null and enName != ''">en_name,</if>
+			<if test="empNo != null and empNo != ''">emp_no,</if>
+			<if test="wecomId != null and wecomId != ''">wecom_id,</if>
+			<if test="email != null and email != ''">email,</if>
  			<if test="avatar != null and avatar != ''">avatar,</if>
  			<if test="phonenumber != null and phonenumber != ''">phonenumber,</if>
  			<if test="sex != null and sex != ''">sex,</if>
@@ -161,10 +232,15 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
  			create_time
  		)values(
  			<if test="userId != null and userId != ''">#{userId},</if>
- 			<if test="deptId != null and deptId != ''">#{deptId},</if>
- 			<if test="userName != null and userName != ''">#{userName},</if>
- 			<if test="nickName != null and nickName != ''">#{nickName},</if>
- 			<if test="email != null and email != ''">#{email},</if>
+			<if test="deptId != null and deptId != ''">#{deptId},</if>
+			<if test="orgNodeId != null and orgNodeId != ''">#{orgNodeId},</if>
+			<if test="defaultPositionId != null">#{defaultPositionId},</if>
+			<if test="userName != null and userName != ''">#{userName},</if>
+			<if test="nickName != null and nickName != ''">#{nickName},</if>
+			<if test="enName != null and enName != ''">#{enName},</if>
+			<if test="empNo != null and empNo != ''">#{empNo},</if>
+			<if test="wecomId != null and wecomId != ''">#{wecomId},</if>
+			<if test="email != null and email != ''">#{email},</if>
  			<if test="avatar != null and avatar != ''">#{avatar},</if>
  			<if test="phonenumber != null and phonenumber != ''">#{phonenumber},</if>
  			<if test="sex != null and sex != ''">#{sex},</if>
@@ -181,8 +257,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
  		update sys_user
  		<set>
  			<if test="deptId != 0">dept_id = #{deptId},</if>
- 			<if test="nickName != null and nickName != ''">nick_name = #{nickName},</if>
- 			<if test="email != null ">email = #{email},</if>
+			<if test="orgNodeId != null">org_node_id = #{orgNodeId},</if>
+			<if test="params.updateDefaultPosition != null and params.updateDefaultPosition">default_position_id = #{defaultPositionId},</if>
+			<if test="nickName != null and nickName != ''">nick_name = #{nickName},</if>
+			<if test="enName != null">en_name = #{enName},</if>
+			<if test="empNo != null">emp_no = #{empNo},</if>
+			<if test="wecomId != null">wecom_id = #{wecomId},</if>
+			<if test="email != null ">email = #{email},</if>
  			<if test="phonenumber != null ">phonenumber = #{phonenumber},</if>
  			<if test="sex != null and sex != ''">sex = #{sex},</if>
  			<if test="avatar != null and avatar != ''">avatar = #{avatar},</if>

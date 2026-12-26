@@ -45,8 +45,14 @@ public class FlowCustomNodeConfig extends BaseEntity
     @ApiModelProperty("是否生成后台代码：0否 1是")
     private String customCode;
 
+    @ApiModelProperty("自定义代码名称")
+    private String customCodeName;
+
     @ApiModelProperty("是否生成自定义页面：0否 1是")
     private String customPage;
+
+    @ApiModelProperty("自定义界面名称")
+    private String customPageName;
 
     @ApiModelProperty("是否启用自定义打印：0否 1是")
     private String customPrint;

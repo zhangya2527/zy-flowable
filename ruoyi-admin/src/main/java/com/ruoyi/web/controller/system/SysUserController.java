@@ -28,6 +28,7 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.poi.ExcelUtil;
 import com.ruoyi.system.service.ISysDeptService;
+import com.ruoyi.system.service.ISysPositionService;
 import com.ruoyi.system.service.ISysPostService;
 import com.ruoyi.system.service.ISysRoleService;
 import com.ruoyi.system.service.ISysUserService;
@@ -52,6 +53,9 @@ public class SysUserController extends BaseController
 
     @Autowired
     private ISysPostService postService;
+
+    @Autowired
+    private ISysPositionService positionService;
 
     /**
      * 获取用户列表
@@ -108,6 +112,7 @@ public class SysUserController extends BaseController
             SysUser sysUser = userService.selectUserById(userId);
             ajax.put(AjaxResult.DATA_TAG, sysUser);
             ajax.put("postIds", postService.selectPostListByUserId(userId));
+            ajax.put("positionIds", positionService.selectPositionIdsByUserId(userId));
             ajax.put("roleIds", sysUser.getRoles().stream().map(SysRole::getRoleId).collect(Collectors.toList()));
         }
         List<SysRole> roles = roleService.selectRoleAll();
@@ -138,6 +143,10 @@ public class SysUserController extends BaseController
         {
             return error("新增用户'" + user.getUserName() + "'失败，邮箱账号已存在");
         }
+        else if (StringUtils.isNotEmpty(user.getWecomId()) && !userService.checkWecomIdUnique(user))
+        {
+            return error("新增用户'" + user.getUserName() + "'失败，企业微信id已存在");
+        }
         user.setCreateBy(getUsername());
         user.setPassword(SecurityUtils.encryptPassword(user.getPassword()));
         return toAjax(userService.insertUser(user));
@@ -166,6 +175,10 @@ public class SysUserController extends BaseController
         else if (StringUtils.isNotEmpty(user.getEmail()) && !userService.checkEmailUnique(user))
         {
             return error("修改用户'" + user.getUserName() + "'失败，邮箱账号已存在");
+        }
+        else if (StringUtils.isNotEmpty(user.getWecomId()) && !userService.checkWecomIdUnique(user))
+        {
+            return error("修改用户'" + user.getUserName() + "'失败，企业微信id已存在");
         }
         user.setUpdateBy(getUsername());
         return toAjax(userService.updateUser(user));
@@ -245,12 +258,22 @@ public class SysUserController extends BaseController
     }
 
     /**
-     * 获取部门树列表
+     * 获取部门树列表（公共接口，供其他模块选择部门使用）
      */
     @PreAuthorize("@ss.hasPermi('system:user:list')")
     @GetMapping("/deptTree")
     public AjaxResult deptTree(SysDept dept)
     {
         return success(deptService.selectDeptTreeList(dept));
+    }
+
+    /**
+     * 获取用户管理左侧组织机构树（与最新组织树结构完全一致，仅附加用户筛选映射字段）
+     */
+    @PreAuthorize("@ss.hasPermi('system:user:list')")
+    @GetMapping("/orgTree")
+    public AjaxResult orgTree()
+    {
+        return success(userService.selectUserOrgTree());
     }
 }

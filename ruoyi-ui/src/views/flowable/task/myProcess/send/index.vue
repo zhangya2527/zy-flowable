@@ -1,56 +1,63 @@
 <template>
-  <div class="app-container">
-    <el-card class="box-card" >
-      <div slot="header" class="clearfix">
-        <span class="el-icon-document">发起任务</span>
-        <el-button style="float: right;" size="mini" type="danger" @click="goBack">关闭</el-button>
-      </div>
-      <!-- 通用头部信息：发起公司 / 发起部门 / 发起人 / 发起日期 -->
-      <!-- 通用头部信息：宽度与下方表单区（span=16 offset=4）保持一致 -->
+  <div class="app-container apply-page">
+    <!-- 与审批详情页共用同一套外壳：透明 detail-shell + 满宽内容，视觉风格统一 -->
+    <el-card class="box-card detail-shell">
+      <!-- 通用头部：与审批页同一 approval 布局，发起页主题为可编辑输入 -->
       <el-row>
-        <el-col :span="16" :offset="4">
+        <el-col :span="24">
           <flow-form-header
             :deploy-id="deployId"
             :editable-subject="true"
             :subject.sync="processSubject"
+            approval-layout
           />
         </el-col>
       </el-row>
-      <el-tabs  tab-position="top" v-model="activeName"  @tab-click="handleClick">
-        <!--表单信息-->
-        <el-tab-pane label="表单信息" name="1">
+      <el-tabs tab-position="top" v-model="activeName" @tab-click="handleClick">
+        <!--申请信息-->
+        <el-tab-pane label="申请信息" name="1">
           <!--初始化流程加载表单信息-->
-          <el-col :span="16" :offset="4">
-            <el-alert
-              v-if="!formAvailable"
-              type="info"
-              :closable="false"
-              show-icon
-              title="该流程尚未配置业务表单，暂时无法提交；请联系管理员为流程挂载主表单后再发起。"
-              style="margin-bottom: 12px;"
-            />
-            <v-form-render v-else :form-data="formRenderData" ref="vFormRef" @formChange="handleFormChange"/>
-            <div style="margin-left:15%;margin-bottom: 20px;font-size: 14px;">
-              <el-button type="primary" :disabled="!formAvailable" @click="submitForm">提 交</el-button>
-              <el-button type="primary" :disabled="!formAvailable" @click="resetForm">重 置</el-button>
+          <el-col :span="24">
+            <div class="form-section">
+              <el-alert
+                v-if="!formAvailable"
+                class="form-empty-tip"
+                type="info"
+                :closable="false"
+                show-icon
+                title="该流程尚未配置业务表单，暂时无法提交；请联系管理员为流程挂载主表单后再发起。"
+              />
+              <v-form-render v-else :form-data="formRenderData" ref="vFormRef" @formChange="handleFormChange"/>
+            </div>
+            <!-- 操作区：与审批页 approval-block 同款卡片，按钮位置/样式统一 -->
+            <div class="approval-block">
+              <div class="approval-block__title">申请操作</div>
+              <div class="approval-actions__buttons">
+                <el-button type="primary" icon="el-icon-check" :disabled="!formAvailable" @click="submitForm">提 交</el-button>
+                <el-button plain icon="el-icon-refresh" :disabled="!formAvailable" @click="resetForm">重 置</el-button>
+              </div>
             </div>
           </el-col>
         </el-tab-pane>
         <!--流程图-->
         <el-tab-pane label="流程图" name="2">
-          <div class="flow-view">
-            <div class="flow-view-head">
-              <el-radio-group v-model="flowViewMode" size="mini" @change="handleFlowViewChange">
-                <el-radio-button label="path">审批路径</el-radio-button>
-                <el-radio-button label="diagram">原流程图</el-radio-button>
-              </el-radio-group>
-              <span class="flow-view-tip">只读预览：展示节点顺序、办理人与分支条件</span>
+          <el-col :span="24">
+            <div class="flow-view form-section">
+              <div class="flow-view-head">
+                <el-radio-group v-model="flowViewMode" size="mini" @change="handleFlowViewChange">
+                  <el-radio-button label="path">审批路径</el-radio-button>
+                  <el-radio-button label="diagram">原流程图</el-radio-button>
+                </el-radio-group>
+                <span class="flow-view-tip">只读预览：展示节点顺序、办理人与分支条件</span>
+              </div>
+              <flow-path-preview v-if="flowViewMode === 'path'" :xml="flowXml" :values="formValues"/>
+              <bpmn-viewer v-else :flowData="flowData"/>
             </div>
-            <flow-path-preview v-if="flowViewMode === 'path'" :xml="flowXml" :values="formValues"/>
-            <bpmn-viewer v-else :flowData="flowData"/>
-          </div>
+          </el-col>
         </el-tab-pane>
       </el-tabs>
+      <!--流程起草身份确认（多重身份时弹出）-->
+      <flow-start-identity-dialog ref="startIdentityDialog" />
       <!--选择流程接收人-->
       <el-dialog :title="taskTitle" :visible.sync="taskOpen" width="65%" append-to-body>
         <flow-user v-if="checkSendUser" :checkType="checkType"  @handleUserSelect="handleUserSelect"/>
@@ -65,7 +72,7 @@
 </template>
 
 <script>
-import {definitionStart, flowXmlAndNode, readXml} from "@/api/flowable/definition";
+import {definitionStart, flowXmlAndNode, readXml, customVariables} from "@/api/flowable/definition";
 import BpmnViewer from '@/components/Process/viewer';
 import FlowPathPreview from '@/views/flowable/definition/components/FlowPathPreview';
 import {flowFormData} from "@/api/flowable/process";
@@ -73,7 +80,9 @@ import {getNextFlowNodeByStart} from "@/api/flowable/todo";
 import FlowUser from '@/components/flow/User'
 import FlowRole from '@/components/flow/Role'
 import FlowFormHeader from '@/views/flowable/components/FlowFormHeader'
+import FlowStartIdentityDialog from '@/views/flowable/components/FlowStartIdentityDialog'
 import { PROCESS_SUBJECT_KEY } from '@/utils/flowParam'
+import { confirmFlowStartIdentity, START_IDENTITY_KEY } from '@/utils/flowStartIdentity'
 
 export default {
   name: "Record",
@@ -83,6 +92,7 @@ export default {
     FlowUser,
     FlowRole,
     FlowFormHeader,
+    FlowStartIdentityDialog,
   },
   props: {},
   data() {
@@ -114,8 +124,10 @@ export default {
       // 流程图预览：XML、当前表单取值、展示模式
       flowXml: '',
       formValues: {},
+      backendVars: {}, // 后端自动注入的判断条件变量（如 company），仅用于审批路径预览
       flowViewMode: 'path',
-      formRefreshTimer: null
+      formRefreshTimer: null,
+      submitting: false
     };
   },
   created() {
@@ -125,6 +137,7 @@ export default {
     // this.getNextFlowNodeByStart(this.deployId);
     this.getFlowFormData(this.deployId);
     this.loadFlowXml();
+    this.loadBackendVars();
   },
   beforeDestroy() {
     if (this.formRefreshTimer) {
@@ -166,6 +179,15 @@ export default {
         this.flowXml = '';
       })
     },
+    /** 拉取后端自定义判断条件变量，供审批路径按真实发起公司等条件高亮 */
+    loadBackendVars() {
+      customVariables().then(res => {
+        this.backendVars = (res && res.data) || {};
+        this.formValues = Object.assign({}, this.backendVars, this.formValues);
+      }).catch(() => {
+        this.backendVars = {};
+      });
+    },
     /** 表单变化后同步预览取值（做防抖，避免每次输入都读取） */
     handleFormChange() {
       if (this.formRefreshTimer) {
@@ -182,7 +204,7 @@ export default {
         return;
       }
       formRef.getFormData().then(data => {
-        this.formValues = data || {};
+        this.formValues = Object.assign({}, this.backendVars, data || {});
       }).catch(() => {});
     },
     /** 流程表单数据 */
@@ -212,10 +234,12 @@ export default {
       const obj = { path: "/task/process", query: { t: Date.now()} };
       this.$tab.closeOpenPage(obj);
     },
-    /** 申请流程表单数据提交 */
+    /** 申请流程表单数据提交：先校验并确认起草身份，再二次确认后执行发起 */
     submitForm() {
-      if (!this.formAvailable) {
-        this.$modal.msgError('该流程未配置业务表单，暂无法提交');
+      if (!this.formAvailable || this.submitting) {
+        if (!this.formAvailable) {
+          this.$modal.msgError('该流程未配置业务表单，暂无法提交');
+        }
         return;
       }
       this.$refs.vFormRef.getFormData().then(formData => {
@@ -225,47 +249,79 @@ export default {
         if (subject) {
           submitData[PROCESS_SUBJECT_KEY] = subject;
         }
-        // 根据当前任务或者流程设计配置的下一步节点 todo 暂时未涉及到考虑网关、表达式和多节点情况
-        getNextFlowNodeByStart({deploymentId: this.deployId, variables: formData}).then(res => {
-          const data = res.data;
-          if (data) {
-            this.formData = submitData;
-            if (data.dataType === 'dynamic') {
-              if (data.type === 'assignee') { // 指定人员
-                this.checkSendUser = true;
-                this.checkType = "single";
-              } else if (data.type === 'candidateUsers') {  // 候选人员(多个)
-                this.checkSendUser = true;
-                this.checkType = "multiple";
-              } else if (data.type === 'candidateGroups') { // 指定组(所属角色接收任务)
-                this.checkSendRole = true;
-              } else { // 会签
-                // 流程设计指定的 elementVariable 作为会签人员列表
-                this.multiInstanceVars = data.vars;
-                this.checkSendUser = true;
-                this.checkType = "multiple";
-              }
-              this.taskOpen = true;
-              this.taskTitle = "选择任务接收";
-            } else {
-              if (this.procDefId) {
-                const param = {
-                  formJson:  this.formJson,
-                }
-                // 复制对象的属性值给新的对象（含流程主题保留变量）
-                Object.assign(param, submitData);
-                // 启动流程并将表单数据加入流程变量
-                definitionStart(this.procDefId, param).then(res => {
-                  this.$modal.msgSuccess(res.msg);
-                  this.goBack();
-                })
-              }
-            }
+        confirmFlowStartIdentity(this.$refs.startIdentityDialog).then(identity => {
+          if (identity && identity.positionId != null) {
+            submitData[START_IDENTITY_KEY] = identity.positionId;
           }
-        })
+          this.$modal.confirm('确认提交本次申请吗？提交后流程将按配置进入后续审批节点，请确认所填信息无误。')
+            .then(() => {
+              this.doSubmitForm(formData, submitData, identity);
+            })
+            .catch(() => {});
+        }).catch(() => {
+          // 取消身份确认：终止发起，不提交任何数据
+        });
       }).catch(error => {
         // this.$modal.msgError(error)
       })
+    },
+    /** 执行申请提交（确认后二次校验状态，避免重复触发） */
+    doSubmitForm(formData, submitData, identity) {
+      if (this.submitting || !this.procDefId) {
+        return;
+      }
+      this.submitting = true;
+      // 按所选起草身份计算后端条件变量，保证下一步预测与实际启动口径一致
+      const varsRequest = (identity && identity.positionId != null)
+        ? customVariables(identity.positionId)
+        : Promise.resolve({ data: this.backendVars });
+      varsRequest.then(res => {
+        const startVars = (res && res.data) || this.backendVars;
+        getNextFlowNodeByStart({deploymentId: this.deployId, variables: Object.assign({}, startVars, formData)}).then(res => {
+        const data = res.data;
+        if (data) {
+          this.formData = submitData;
+          if (data.dataType === 'dynamic') {
+            if (data.type === 'assignee') { // 指定人员
+              this.checkSendUser = true;
+              this.checkType = "single";
+            } else if (data.type === 'candidateUsers') {  // 候选人员(多个)
+              this.checkSendUser = true;
+              this.checkType = "multiple";
+            } else if (data.type === 'candidateGroups') { // 指定组(所属角色接收任务)
+              this.checkSendRole = true;
+            } else { // 会签
+              // 流程设计指定的 elementVariable 作为会签人员列表
+              this.multiInstanceVars = data.vars;
+              this.checkSendUser = true;
+              this.checkType = "multiple";
+            }
+            this.taskOpen = true;
+            this.taskTitle = "选择任务接收";
+            this.submitting = false;
+          } else {
+            const param = {
+              formJson:  this.formJson,
+            }
+            // 复制对象的属性值给新的对象（含流程主题保留变量）
+            Object.assign(param, submitData);
+            // 启动流程并将表单数据加入流程变量
+            definitionStart(this.procDefId, param).then(res => {
+              this.$modal.msgSuccess(res.msg);
+              this.goBack();
+            }).catch(() => {
+              this.submitting = false;
+            })
+          }
+        } else {
+          this.submitting = false;
+        }
+      }).catch(() => {
+        this.submitting = false;
+      })
+      }).catch(() => {
+        this.submitting = false;
+      });
     },
     /** 重置表单 */
     resetForm() {
@@ -333,43 +389,87 @@ export default {
 };
 </script>
 <style lang="scss" scoped>
-.test-form {
-  margin: 15px auto;
-  width: 800px;
-  padding: 15px;
+/* 与审批详情页同一套设计令牌：主色 #1677FF · 边框 #F0F0F0 · 圆角 ≤8 · 间距 8 倍数 */
+@mixin section-frame($pad: 16px) {
+  padding: $pad;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #ffffff;
+  transition: border-color .2s;
+
+  &:hover {
+    border-color: #d9d9d9;
+  }
 }
 
-.clearfix:before,
-.clearfix:after {
-  display: table;
-  content: "";
-}
-.clearfix:after {
-  clear: both
+.apply-page {
+  padding: 24px;
 }
 
-.box-card {
-  width: 100%;
+/* 外壳：透明 detail-shell，页面由公共头部卡片 + Tab + 内容卡片组成（对齐审批页） */
+.box-card.detail-shell {
+  max-width: 1200px;
+  margin: 0 auto 24px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+
+  ::v-deep .el-card__body {
+    padding: 0;
+  }
+}
+
+/* 业务表单区：与审批页 form-section 同规格 */
+.form-section {
+  @include section-frame(24px);
+
+  .form-empty-tip {
+    margin-bottom: 0;
+  }
+}
+
+/* 操作区卡片：与审批页 approval-block 同规格 */
+.approval-block {
+  @include section-frame(16px);
+  margin-top: 24px;
+}
+
+.approval-block__title {
+  position: relative;
   margin-bottom: 20px;
+  padding-left: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: rgba(0, 0, 0, 0.88);
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 5px;
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background: #1677ff;
+  }
 }
 
-.el-tag + .el-tag {
-  margin-left: 10px;
+.approval-actions__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
-.my-label {
-  background: #E1F3D8;
-}
-
-/* 流程图标签页：审批路径 / 原流程图 */
+/* 流程图标签页：审批路径 / 原流程图（容器已套 form-section，内部只留头行间距） */
 .flow-view {
-  padding: 4px 0 12px;
+  padding: 0;
 }
 .flow-view-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 16px;
 }
 .flow-view-tip {
   margin-left: 10px;

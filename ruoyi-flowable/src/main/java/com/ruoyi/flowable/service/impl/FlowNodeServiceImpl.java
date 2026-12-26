@@ -5,6 +5,7 @@ import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.exception.CustomException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.flowable.common.constant.ProcessConstants;
+import com.ruoyi.flowable.domain.FlowCustomNodeConfig;
 import com.ruoyi.flowable.domain.SysFlowNodeAssignee;
 import com.ruoyi.flowable.domain.dto.FlowDiagramNodeDto;
 import com.ruoyi.flowable.domain.dto.FlowNodeDto;
@@ -12,6 +13,7 @@ import com.ruoyi.flowable.domain.dto.FlowRoleOptionDto;
 import com.ruoyi.flowable.domain.dto.FlowUserOptionDto;
 import com.ruoyi.flowable.domain.vo.FlowNodeAssigneeVo;
 import com.ruoyi.flowable.factory.FlowServiceFactory;
+import com.ruoyi.flowable.mapper.FlowCustomNodeConfigMapper;
 import com.ruoyi.flowable.mapper.SysFlowNodeAssigneeMapper;
 import com.ruoyi.flowable.service.IFlowNodeService;
 import com.ruoyi.system.service.ISysRoleService;
@@ -83,6 +85,9 @@ public class FlowNodeServiceImpl extends FlowServiceFactory implements IFlowNode
 
     @Resource
     private SysFlowNodeAssigneeMapper nodeAssigneeMapper;
+
+    @Resource
+    private FlowCustomNodeConfigMapper nodeConfigMapper;
 
     @Resource
     private ISysUserService sysUserService;
@@ -219,12 +224,20 @@ public class FlowNodeServiceImpl extends FlowServiceFactory implements IFlowNode
                                 names.add(name);
                             }
                         }
-                        // 已完成历史但无实际审批人（节点被跳过）：不展示标签，避免误读为"他已审批"
                         if (names.isEmpty()) {
+                            // 发起节点被自动跳过时没有实际 assignee，仍需展示起草人：
+                            // 仅对 initiator 节点放行到优先级3（用最新起草人姓名兜底），
+                            // 其余被跳过节点保持"不展示标签"，避免误读为"他已审批"
+                            SysFlowNodeAssignee currentCfg = configs.get(nodeKey);
+                            boolean initiatorNode = (currentCfg != null && TYPE_INITIATOR.equals(currentCfg.getAssigneeType()))
+                                    || isInitiatorExpression(userTask.getAssignee());
+                            if (!initiatorNode) {
+                                continue;
+                            }
+                        } else {
+                            result.put(nodeKey, String.join("、", names));
                             continue;
                         }
-                        result.put(nodeKey, String.join("、", names));
-                        continue;
                     }
                 }
 
@@ -926,6 +939,71 @@ public class FlowNodeServiceImpl extends FlowServiceFactory implements IFlowNode
             return false;
         }
         return nodeAssigneeMapper.selectByNode(procDefKey, nodeKey) != null;
+    }
+
+    @Override
+    public boolean isInitiatorNode(String procDefKey, String nodeKey) {
+        if (StringUtils.isBlank(procDefKey) || StringUtils.isBlank(nodeKey)) {
+            return false;
+        }
+        SysFlowNodeAssignee config = nodeAssigneeMapper.selectByNode(procDefKey, nodeKey);
+        if (config != null) {
+            return TYPE_INITIATOR.equalsIgnoreCase(config.getAssigneeType());
+        }
+        // 未配置节点审批人时，兼容 BPMN 中直接声明的 ${initiator}（如 AI 生成的「填写申请」节点），
+        // 使驳回后同样进入「填写申请 / 重新提交 / 中止流程」界面
+        try {
+            ProcessDefinition definition = repositoryService.createProcessDefinitionQuery()
+                    .processDefinitionKey(procDefKey).latestVersion().singleResult();
+            if (definition == null) {
+                return false;
+            }
+            BpmnModel model = repositoryService.getBpmnModel(definition.getId());
+            FlowElement element = model == null ? null : model.getFlowElement(nodeKey);
+            if (!(element instanceof UserTask)) {
+                return false;
+            }
+            UserTask userTask = (UserTask) element;
+            if (isInitiatorExpression(userTask.getAssignee())) {
+                return true;
+            }
+            if (userTask.getCandidateUsers() != null) {
+                for (String candidate : userTask.getCandidateUsers()) {
+                    if (isInitiatorExpression(candidate)) {
+                        return true;
+                    }
+                }
+            }
+            if (userTask.getCandidateGroups() != null) {
+                for (String candidate : userTask.getCandidateGroups()) {
+                    if (isInitiatorExpression(candidate)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("读取 BPMN 发起者节点失败，流程 {} 节点 {}：{}", procDefKey, nodeKey, e.getMessage());
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isNotifyNode(String procDefKey, String nodeKey) {
+        if (StringUtils.isBlank(procDefKey) || StringUtils.isBlank(nodeKey)) {
+            return false;
+        }
+        try {
+            FlowCustomNodeConfig config = nodeConfigMapper.selectEffectiveByProcDefKeyAndNodeKey(procDefKey, nodeKey);
+            if (config == null) {
+                return false;
+            }
+            String category = StringUtils.trimToEmpty(config.getNodeCategory()).toLowerCase();
+            return "notify".equals(category) || "inform".equals(category) || "cc".equals(category)
+                    || "知会".equals(category) || "知会节点".equals(category);
+        } catch (Exception e) {
+            log.warn("读取节点类别失败，流程 {} 节点 {}：{}", procDefKey, nodeKey, e.getMessage());
+            return false;
+        }
     }
 
     /**

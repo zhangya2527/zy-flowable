@@ -127,10 +127,18 @@ export function updateAuthRole(data) {
   })
 }
 
-// 查询部门下拉树结构
+// 查询部门下拉树结构（公共接口，供表单归属部门选择使用）
 export function deptTreeSelect() {
   return request({
     url: '/system/user/deptTree',
+    method: 'get'
+  })
+}
+
+// 查询用户管理左侧组织机构树（与最新组织树结构完全一致）
+export function userOrgTree() {
+  return request({
+    url: '/system/user/orgTree',
     method: 'get'
   })
 }

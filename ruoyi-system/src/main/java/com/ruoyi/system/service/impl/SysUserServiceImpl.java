@@ -2,7 +2,11 @@ package com.ruoyi.system.service.impl;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import jakarta.validation.Validator;
 import org.slf4j.Logger;
@@ -13,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import com.ruoyi.common.annotation.DataScope;
 import com.ruoyi.common.constant.UserConstants;
+import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.common.core.domain.entity.SysRole;
 import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.common.exception.ServiceException;
@@ -20,9 +25,11 @@ import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.utils.bean.BeanValidators;
 import com.ruoyi.common.utils.spring.SpringUtils;
+import com.ruoyi.system.domain.SysPositionGroupTree;
 import com.ruoyi.system.domain.SysPost;
 import com.ruoyi.system.domain.SysUserPost;
 import com.ruoyi.system.domain.SysUserRole;
+import com.ruoyi.system.mapper.SysPositionMapper;
 import com.ruoyi.system.mapper.SysPostMapper;
 import com.ruoyi.system.mapper.SysRoleMapper;
 import com.ruoyi.system.mapper.SysUserMapper;
@@ -30,6 +37,8 @@ import com.ruoyi.system.mapper.SysUserPostMapper;
 import com.ruoyi.system.mapper.SysUserRoleMapper;
 import com.ruoyi.system.service.ISysConfigService;
 import com.ruoyi.system.service.ISysDeptService;
+import com.ruoyi.system.service.ISysPositionGroupService;
+import com.ruoyi.system.service.ISysPositionService;
 import com.ruoyi.system.service.ISysUserService;
 
 /**
@@ -64,6 +73,15 @@ public class SysUserServiceImpl implements ISysUserService
     private ISysDeptService deptService;
 
     @Autowired
+    private ISysPositionGroupService positionGroupService;
+
+    @Autowired
+    private SysPositionMapper positionMapper;
+
+    @Autowired
+    private ISysPositionService positionService;
+
+    @Autowired
     protected Validator validator;
 
     /**
@@ -76,7 +94,147 @@ public class SysUserServiceImpl implements ISysUserService
     @DataScope(deptAlias = "d", userAlias = "u")
     public List<SysUser> selectUserList(SysUser user)
     {
+        if (StringUtils.isNotEmpty(user.getOrgNodeId()))
+        {
+            user.getParams().put("filterOrgNodeId", user.getOrgNodeId());
+        }
+        else
+        {
+            user.getParams().remove("filterOrgNodeId");
+        }
+        user.getParams().remove("orgNodeIds");
         return userMapper.selectUserList(user);
+    }
+
+    /**
+     * 用户管理左侧组织机构树：直接复用最新组织树结构，并附加用户管理侧筛选映射字段
+     * queryDeptId  映射到 sys_dept.dept_id（用于复用 selectUserList 的 deptId 子树筛选）
+     * queryUserId  映射到 sys_user.user_id（用于复用 selectUserList 的 userId 精确筛选）
+     * 仅用于用户管理页面，不改动最新组织树本身，也不影响 /system/user/deptTree 等公共接口
+     */
+    @Override
+    public List<Map<String, Object>> selectUserOrgTree()
+    {
+        List<SysPositionGroupTree> tree = positionGroupService.selectOrgTree();
+        List<SysDept> depts = deptService.selectDeptList(new SysDept());
+        Map<String, Long> companyNameToDeptId = new LinkedHashMap<>();
+        Map<String, Set<Long>> deptNameMatches = new LinkedHashMap<>();
+        for (SysDept dept : depts)
+        {
+            if (StringUtils.isEmpty(dept.getDeptName()))
+            {
+                continue;
+            }
+            companyNameToDeptId.putIfAbsent(dept.getDeptName(), dept.getDeptId());
+            deptNameMatches.computeIfAbsent(dept.getDeptName(), k -> new HashSet<>()).add(dept.getDeptId());
+        }
+        Map<String, Long> deptNameToDeptId = new LinkedHashMap<>();
+        for (Map.Entry<String, Set<Long>> entry : deptNameMatches.entrySet())
+        {
+            if (entry.getValue().size() == 1 && !companyNameToDeptId.containsKey(entry.getKey()))
+            {
+                deptNameToDeptId.put(entry.getKey(), entry.getValue().iterator().next());
+            }
+        }
+        Map<Long, Long> positionFirstUserId = new LinkedHashMap<>();
+        for (SysPositionGroupTree bind : positionMapper.selectAllPositionUserBind())
+        {
+            if (bind.getPositionId() != null && bind.getUserId() != null)
+            {
+                positionFirstUserId.putIfAbsent(bind.getPositionId(), bind.getUserId());
+            }
+        }
+        return decorateUserOrgTree(tree, companyNameToDeptId, deptNameToDeptId, positionFirstUserId);
+    }
+
+    private List<Map<String, Object>> decorateUserOrgTree(List<SysPositionGroupTree> nodes,
+            Map<String, Long> companyNameToDeptId, Map<String, Long> deptNameToDeptId,
+            Map<Long, Long> positionFirstUserId)
+    {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (nodes == null)
+        {
+            return result;
+        }
+        for (SysPositionGroupTree node : nodes)
+        {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("id", node.getId());
+            map.put("label", node.getLabel());
+            map.put("type", node.getType());
+            map.put("level", node.getLevel());
+            map.put("companyId", node.getCompanyId());
+            map.put("deptId", node.getDeptId());
+            map.put("positionId", node.getPositionId());
+            map.put("userId", node.getUserId());
+            map.put("userName", node.getUserName());
+            map.put("employeeNames", node.getEmployeeNames());
+            map.put("selectable", node.isSelectable());
+            map.put("disabled", node.isDisabled());
+
+            String plainName = stripNodeSuffix(node.getLabel());
+            Long queryDeptId = null;
+            Long queryUserId = null;
+            if ("company".equals(node.getType()))
+            {
+                queryDeptId = companyNameToDeptId.get(plainName);
+            }
+            else if ("dept".equals(node.getType()))
+            {
+                queryDeptId = deptNameToDeptId.get(plainName);
+            }
+            else if ("position".equals(node.getType()))
+            {
+                queryUserId = positionFirstUserId.get(node.getPositionId());
+            }
+            else if ("user".equals(node.getType()))
+            {
+                queryUserId = node.getUserId();
+            }
+            List<Map<String, Object>> children = decorateUserOrgTree(node.getChildren(),
+                    companyNameToDeptId, deptNameToDeptId, positionFirstUserId);
+            // 公司/部门无同名旧部门时，尝试沿子树汇总唯一绑定用户
+            if (queryDeptId == null && queryUserId == null && ("company".equals(node.getType()) || "dept".equals(node.getType())))
+            {
+                Set<Long> boundUserIds = new HashSet<>();
+                collectBoundUserIds(children, boundUserIds);
+                if (boundUserIds.size() == 1)
+                {
+                    queryUserId = boundUserIds.iterator().next();
+                }
+            }
+            map.put("queryDeptId", queryDeptId);
+            map.put("queryUserId", queryUserId);
+            map.put("children", children);
+            result.add(map);
+        }
+        return result;
+    }
+
+    private void collectBoundUserIds(List<Map<String, Object>> nodes, Set<Long> userIds)
+    {
+        for (Map<String, Object> node : nodes)
+        {
+            if (node.get("queryUserId") != null)
+            {
+                userIds.add(((Number) node.get("queryUserId")).longValue());
+            }
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> children = (List<Map<String, Object>>) node.get("children");
+            if (children != null)
+            {
+                collectBoundUserIds(children, userIds);
+            }
+        }
+    }
+
+    private String stripNodeSuffix(String label)
+    {
+        if (label == null)
+        {
+            return "";
+        }
+        return label.replaceAll("\\((C|D|P|U)\\)$", "");
     }
 
     /**
@@ -182,6 +340,24 @@ public class SysUserServiceImpl implements ISysUserService
     }
 
     /**
+     * 校验企业微信ID是否唯一
+     *
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public boolean checkWecomIdUnique(SysUser user)
+    {
+        Long userId = StringUtils.isNull(user.getUserId()) ? -1L : user.getUserId();
+        SysUser info = userMapper.checkWecomIdUnique(user.getWecomId());
+        if (StringUtils.isNotNull(info) && info.getUserId().longValue() != userId.longValue())
+        {
+            return UserConstants.NOT_UNIQUE;
+        }
+        return UserConstants.UNIQUE;
+    }
+
+    /**
      * 校验手机号码是否唯一
      *
      * @param user 用户信息
@@ -265,6 +441,7 @@ public class SysUserServiceImpl implements ISysUserService
         int rows = userMapper.insertUser(user);
         // 新增用户岗位关联
         insertUserPost(user);
+        // 默认职位独立保存在 sys_user.default_position_id，不写入 sys_position_user
         // 新增用户与角色管理
         insertUserRole(user);
         return rows;
@@ -301,6 +478,8 @@ public class SysUserServiceImpl implements ISysUserService
         userPostMapper.deleteUserPostByUserId(userId);
         // 新增用户与岗位管理
         insertUserPost(user);
+        // 默认职位独立保存在 sys_user.default_position_id（允许清空为 NULL）
+        user.getParams().put("updateDefaultPosition", true);
         return userMapper.updateUser(user);
     }
 

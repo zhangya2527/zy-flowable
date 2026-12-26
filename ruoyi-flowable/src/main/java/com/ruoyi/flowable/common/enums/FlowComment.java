@@ -19,7 +19,10 @@ public enum FlowComment {
     STOP("6", "终止流程"),
     COMMUNICATE("7", "沟通意见"),
     ADDSIGN("8", "加签意见"),
-    OPS_CHANGE("9", "运维换人");
+    OPS_CHANGE("9", "运维换人"),
+    AUTH_PROXY("10", "授权代办"),
+    RESUBMIT("11", "重新提交意见"),
+    NOTIFY("12", "知会意见");
 
     /**
      * 类型

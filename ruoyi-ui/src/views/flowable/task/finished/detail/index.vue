@@ -1,21 +1,21 @@
 <template>
-  <div class="app-container">
-    <el-card class="box-card" >
-      <div slot="header" class="clearfix">
-        <span class="el-icon-document">已办任务</span>
-        <el-button style="float: right;" size="mini" type="danger" @click="goBack">关闭</el-button>
-      </div>
-      <!-- 通用头部信息：发起公司 / 发起部门 / 发起人 / 发起日期 -->
-      <!-- 通用头部信息：宽度与下方表单区（span=16 offset=4）保持一致 -->
+  <div class="app-container detail-page">
+    <el-card class="box-card detail-shell">
+      <!-- 通用头部信息：按原型审批头部布局，左侧展示当前流程中文名称 -->
       <el-row>
-        <el-col :span="16" :offset="4">
-          <flow-form-header :proc-ins-id="taskForm.procInsId" :deploy-id="taskForm.deployId" />
+        <el-col :span="24">
+          <flow-form-header
+            :proc-ins-id="taskForm.procInsId"
+            :deploy-id="taskForm.deployId"
+            approval-layout
+          />
         </el-col>
       </el-row>
       <el-tabs  tab-position="top" v-model="activeName" @tab-click="handleClick">
-        <!--表单信息-->
-        <el-tab-pane label="表单信息" name="1">
-          <el-col :span="16" :offset="4">
+        <!--审批信息-->
+        <el-tab-pane label="审批信息" name="1">
+          <el-col :span="24">
+            <div class="form-section">
               <el-alert
                 v-if="!hasFormJson"
                 type="info"
@@ -25,11 +25,19 @@
                 style="margin-bottom: 12px;"
               />
               <v-form-render ref="vFormRef"/>
+            </div>
+            <!-- 统一底部参考区：文件 + 审批历史记录，与审批/我发起详情共用同一实现 -->
+            <flow-reference-panel
+              :records="flowRecordList"
+              :show-files="false"
+              :show-head="false"
+              @view-full="activeName = '2'"
+            />
           </el-col>
         </el-tab-pane>
         <!--流程流转记录-->
         <el-tab-pane label="流转记录" name="2">
-          <el-col :span="16" :offset="4" >
+          <el-col :span="24">
             <div class="block">
               <el-timeline>
                 <el-timeline-item
@@ -86,13 +94,15 @@ import {flowRecord} from "@/api/flowable/finished";
 import {getProcessVariables, flowXmlAndNode} from "@/api/flowable/definition";
 import BpmnViewer from '@/components/Process/viewer';
 import FlowFormHeader from '@/views/flowable/components/FlowFormHeader';
+import FlowReferencePanel from '@/components/flow/FlowReferencePanel';
 import "@riophae/vue-treeselect/dist/vue-treeselect.css";
 
 export default {
   name: "Record",
   components: {
     BpmnViewer,
-    FlowFormHeader
+    FlowFormHeader,
+    FlowReferencePanel
   },
   props: {},
   data() {
@@ -200,6 +210,57 @@ export default {
 };
 </script>
 <style lang="scss" scoped>
+.detail-page {
+  padding: 24px;
+}
+
+/* 详情页壳层：去掉外层卡片，页面由公共头部卡片 + Tab + 内容卡片组成（对齐原型） */
+.box-card.detail-shell {
+  max-width: 1200px;
+  margin: 0 auto 24px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+
+  ::v-deep .el-card__body {
+    padding: 0;
+  }
+}
+
+/* 表单区卡片：与审批页/原型保持一致 */
+.form-section {
+  padding: 24px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+/* 审批历史记录卡片（组件本体被多个页面共用，只在详情页内套边框） */
+.detail-shell ::v-deep .flow-reference-panel {
+  margin: 16px 0 0;
+  padding: 24px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.detail-shell ::v-deep .frp__history .el-table {
+  font-size: 14px;
+  line-height: 1.5;
+
+  th.el-table__cell {
+    height: 47px;
+    background: #fafafa;
+    color: rgba(0, 0, 0, 0.88);
+    font-weight: 500;
+  }
+
+  td.el-table__cell {
+    height: 46px;
+    color: rgba(0, 0, 0, 0.88);
+  }
+}
+
 .test-form {
   margin: 15px auto;
   width: 800px;

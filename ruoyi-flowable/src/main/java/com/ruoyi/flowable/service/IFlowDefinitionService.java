@@ -2,10 +2,12 @@ package com.ruoyi.flowable.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ruoyi.common.core.domain.AjaxResult;
+import com.ruoyi.flowable.domain.vo.FlowStartIdentity;
 import com.ruoyi.system.domain.FlowProcDefDto;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -61,6 +63,20 @@ public interface IFlowDefinitionService {
      */
 
     AjaxResult startProcessInstanceById(String procDefId, Map<String, Object> variables);
+
+    /**
+     * 获取当前登录用户由后端自动注入的自定义判断条件变量（如发起公司 company），
+     * 供前端审批路径预览按真实条件高亮分支
+     */
+    Map<String, Object> getCustomVariables();
+
+    /** 按指定发起职位身份获取当前登录人后端注入的自定义判断条件变量 */
+    Map<String, Object> getCustomVariables(Long positionId);
+
+    /**
+     * 获取当前登录人在职位管理中已配置的流程发起身份列表（公司-部门-职位，含默认标记）
+     */
+    List<FlowStartIdentity> getStartIdentities();
 
 
     /**

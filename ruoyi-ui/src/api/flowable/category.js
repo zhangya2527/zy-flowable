@@ -68,3 +68,28 @@ export function bindCategoryFlow(data) {
     data: data
   })
 }
+
+// 查询分类下已关联的流程列表
+export function listCategoryProcDefs(categoryId) {
+  return request({
+    url: '/flowable/category/' + categoryId + '/procDefs',
+    method: 'get'
+  })
+}
+
+// 给分类绑定流程（支持一分类多流程）
+export function bindCategoryProcDef(categoryId, procDefKey) {
+  return request({
+    url: '/flowable/category/' + categoryId + '/procDefs',
+    method: 'post',
+    data: { procDefKey: procDefKey }
+  })
+}
+
+// 解除分类与流程的绑定
+export function unbindCategoryProcDef(categoryId, procDefKey) {
+  return request({
+    url: '/flowable/category/' + categoryId + '/procDefs/' + encodeURIComponent(procDefKey),
+    method: 'delete'
+  })
+}

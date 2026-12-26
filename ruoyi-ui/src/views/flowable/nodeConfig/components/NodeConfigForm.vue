@@ -55,6 +55,7 @@
                 <el-select v-model="form.nodeCategory" class="cfg-select">
                   <el-option label="开始节点" value="start" />
                   <el-option label="审批节点" value="approval" />
+                  <el-option label="知会节点" value="notify" />
                   <el-option label="条件节点" value="condition" />
                   <el-option label="结束节点" value="end" />
                 </el-select>
@@ -151,9 +152,10 @@
               <span :class="{ 'tab-muted': !approvalSummary(scope.row) }">{{ approvalSummary(scope.row) || '未指定' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="发起类型" min-width="160">
+          <el-table-column label="发起类型" min-width="180">
             <template slot-scope="scope">
               <span :class="{ 'tab-muted': !scope.row.startType }">{{ scope.row.startType || '-' }}</span>
+              <div v-if="startTargetOf(scope.row)" class="tab-sub">{{ startTargetOf(scope.row) }}</div>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="120" align="center">
@@ -178,6 +180,10 @@
       :close-on-click-modal="false"
       class="approval-dialog"
     >
+      <div class="approval-dialog-tip">
+        1、默认指定到人找人规则优先级最高，找到审批人后不再继续匹配当前节点其它规则；<br>
+        2、如未找到指定到人规则的审批人，继续匹配当前节点其它配置规则。
+      </div>
       <el-form ref="approvalForm" :model="approvalDraft" label-width="130px" size="small" class="cfg-form">
         <el-form-item label="审批类型">
           <el-radio-group v-model="approvalDraft.approvalType">
@@ -202,32 +208,36 @@
           </el-select>
         </el-form-item>
 
-        <template v-if="approvalDraft.ruleType === 'position'">
-          <el-form-item label="审批职位">
-            <el-input v-model="approvalDraft.targetName" class="cfg-input-dialog" placeholder="请输入或选择审批职位" />
-            <el-button size="mini" class="cfg-pick-btn" @click="handlePick('position')">选择职位</el-button>
+        <template v-if="approvalDraft.ruleType === 'position' || approvalDraft.ruleType === 'person'">
+          <el-form-item :label="approvalDraft.ruleType === 'position' ? '审批职位' : '审批人'">
+            <el-input
+              v-model="approvalDraft.targetName"
+              class="cfg-input-dialog"
+              :placeholder="approvalDraft.ruleType === 'position' ? '请输入或选择审批职位' : '请输入或选择审批人'"
+              @input="handleTargetNameInput"
+            />
+            <el-button
+              size="mini"
+              class="cfg-pick-btn"
+              @click="handlePick(approvalDraft.ruleType === 'position' ? 'position' : 'person')"
+            >{{ approvalDraft.ruleType === 'position' ? '选择职位' : '选人' }}</el-button>
           </el-form-item>
           <el-form-item label="发起类型">
-            <el-radio-group v-model="approvalDraft.startType">
-              <el-radio label="部门发起">部门发起</el-radio>
-              <el-radio label="公司发起">公司发起</el-radio>
-              <el-radio label="针对所有公司,所有部门">针对所有公司,所有部门</el-radio>
-            </el-radio-group>
-          </el-form-item>
-        </template>
-
-        <template v-else-if="approvalDraft.ruleType === 'person'">
-          <el-form-item label="审批人">
-            <el-input v-model="approvalDraft.targetName" class="cfg-input-dialog" placeholder="请输入或选择审批人" />
-            <el-button size="mini" class="cfg-pick-btn" @click="handlePick('person')">选人</el-button>
-          </el-form-item>
-          <el-form-item label="发起类型">
-            <el-radio-group v-model="approvalDraft.startType">
+            <el-radio-group v-model="approvalDraft.startType" @change="handleStartTypeChange">
               <el-radio label="个人发起">个人发起</el-radio>
               <el-radio label="部门发起">部门发起</el-radio>
               <el-radio label="公司发起">公司发起</el-radio>
               <el-radio label="针对所有公司,所有部门">针对所有公司,所有部门</el-radio>
             </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="startTargetLabel" :label="startTargetLabel">
+            <el-input
+              v-model="approvalDraft.startTargetName"
+              class="cfg-input-dialog"
+              :placeholder="'请输入或选择' + startTargetLabel"
+              @input="handleStartNameInput"
+            />
+            <el-button size="mini" class="cfg-pick-btn" @click="startPickerVisible = true">{{ startTargetButtonText }}</el-button>
           </el-form-item>
         </template>
 
@@ -249,18 +259,75 @@
           </el-form-item>
         </template>
 
-        <el-form-item label="超时提醒">
-          <el-input v-model="approvalDraft.remindHours" class="cfg-input-num" placeholder="小时" />
-          <el-checkbox-group v-model="approvalDraft.remindWay" class="cfg-checkbox-group">
-            <el-checkbox label="站内信" />
-            <el-checkbox label="短信" />
-            <el-checkbox label="邮件" />
-          </el-checkbox-group>
-        </el-form-item>
       </el-form>
       <span slot="footer" class="dialog-footer">
         <el-button size="small" @click="approvalDialogVisible = false">取 消</el-button>
         <el-button type="primary" size="small" @click="saveApproval">保 存</el-button>
+      </span>
+    </el-dialog>
+
+    <!-- 树形组织架构选人弹窗（审批人） -->
+    <org-user-picker
+      :visible.sync="orgPickerVisible"
+      mode="user"
+      :selected-ids="approvalDraft.targetIds || []"
+      :selected-names="approvalDraft.targetName || ''"
+      @confirm="handleOrgUserConfirm"
+    />
+
+    <!-- 树形组织架构弹窗（发起人 / 发起部门 / 发起公司） -->
+    <org-user-picker
+      :visible.sync="startPickerVisible"
+      :mode="startPickerMode"
+      :selected-ids="approvalDraft.startTargetIds || []"
+      :selected-names="approvalDraft.startTargetName || ''"
+      @confirm="handleStartConfirm"
+    />
+
+    <!-- 审批职位选择弹窗（数据来源：系统管理 → 职位管理） -->
+    <el-dialog
+      title="选择审批职位"
+      :visible.sync="positionPickerVisible"
+      width="680px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div class="position-picker-toolbar">
+        <el-input
+          v-model="positionKeyword"
+          size="small"
+          clearable
+          placeholder="输入职位名 / 部门 / 公司搜索"
+          prefix-icon="el-icon-search"
+          class="position-picker-search"
+        />
+        <span class="position-picker-tip">职位来自「系统管理 → 职位管理」，点击行选中</span>
+      </div>
+      <el-table
+        v-loading="positionLoading"
+        :data="filteredPositionOptions"
+        border
+        size="small"
+        highlight-current-row
+        :current-row-key="positionSelectedId"
+        row-key="positionId"
+        max-height="380"
+        @row-click="handlePositionRowClick"
+      >
+        <el-table-column label="职位名" prop="positionName" min-width="130" />
+        <el-table-column label="上级职位" prop="parentName" min-width="110">
+          <template slot-scope="scope">{{ scope.row.parentName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="部门名称" prop="deptName" min-width="110">
+          <template slot-scope="scope">{{ scope.row.deptName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="公司名称" prop="companyName" min-width="200">
+          <template slot-scope="scope">{{ scope.row.companyName || '-' }}</template>
+        </el-table-column>
+      </el-table>
+      <span slot="footer" class="dialog-footer">
+        <el-button size="small" @click="positionPickerVisible = false">取 消</el-button>
+        <el-button type="primary" size="small" @click="handlePositionConfirm">确 定</el-button>
       </span>
     </el-dialog>
   </div>
@@ -268,9 +335,12 @@
 
 <script>
 import { fieldDemoList } from '../helper'
+import OrgUserPicker from './OrgUserPicker.vue'
+import { optionPositionSelect } from '@/api/system/position'
 
 export default {
   name: 'NodeConfigForm',
+  components: { OrgUserPicker },
   props: {
     node: {
       type: Object,
@@ -292,13 +362,57 @@ export default {
       fields: [],
       approvalDialogVisible: false,
       approvalEditIndex: -1,
-      approvalDraft: {}
+      approvalDraft: {},
+      orgPickerVisible: false,
+      startPickerVisible: false,
+      targetConfirmedName: '',
+      startConfirmedName: '',
+      positionPickerVisible: false,
+      positionLoading: false,
+      positionKeyword: '',
+      positionOptions: [],
+      positionSelectedId: null
     }
   },
   computed: {
     categoryTagType() {
       const map = { start: 'info', approval: 'primary', condition: 'warning', end: 'info' }
       return map[this.node.category] || 'info'
+    },
+    /** 发起类型对应的第二行标签：个人发起=发起人，部门发起=发起部门，公司发起=发起公司 */
+    startTargetLabel() {
+      const map = {
+        '个人发起': '发起人',
+        '部门发起': '发起部门',
+        '公司发起': '发起公司'
+      }
+      return map[this.approvalDraft.startType] || ''
+    },
+    startTargetButtonText() {
+      const map = {
+        '个人发起': '选人',
+        '部门发起': '选择部门',
+        '公司发起': '选择公司'
+      }
+      return map[this.approvalDraft.startType] || ''
+    },
+    startPickerMode() {
+      const map = {
+        '个人发起': 'user',
+        '部门发起': 'dept',
+        '公司发起': 'company'
+      }
+      return map[this.approvalDraft.startType] || 'user'
+    },
+    filteredPositionOptions() {
+      const kw = String(this.positionKeyword || '').trim().toLowerCase()
+      if (!kw) {
+        return this.positionOptions
+      }
+      return this.positionOptions.filter(item => {
+        return [item.positionName, item.parentName, item.deptName, item.companyName]
+          .some(val => String(val || '').toLowerCase().indexOf(kw) > -1)
+      })
     }
   },
   watch: {
@@ -306,6 +420,13 @@ export default {
       immediate: true,
       handler(node) {
         this.reset(node)
+      }
+    },
+    approvalDialogVisible(val) {
+      if (!val) {
+        this.orgPickerVisible = false
+        this.startPickerVisible = false
+        this.positionPickerVisible = false
       }
     }
   },
@@ -328,10 +449,12 @@ export default {
           ruleType: ruleType,
           ruleTypeName: this.approvalRuleTypeName(ruleType),
           targetName: (info.assigneeNames || [])[0] || '',
+          targetIds: [],
           startType: '针对所有公司,所有部门',
-          deptGroup: '',
-          remindHours: info.remindHours || '',
-          remindWay: (info.remindWay || []).slice()
+          startTargetName: '',
+          startTargetIds: [],
+          startTargetType: '',
+          deptGroup: ''
         }]
       }
       this.fields = Array.isArray(info.fields) && info.fields.length
@@ -396,31 +519,123 @@ export default {
     },
     openApprovalDialog(index) {
       this.approvalEditIndex = index
+      this.targetConfirmedName = ''
+      this.startConfirmedName = ''
       if (index >= 0) {
         this.approvalDraft = JSON.parse(JSON.stringify(this.form.approvalConfigs[index]))
+        this.targetConfirmedName = this.approvalDraft.targetName || ''
+        this.startConfirmedName = this.approvalDraft.startTargetName || ''
       } else {
         this.approvalDraft = {
           approvalType: 'single',
           passRate: '100',
           ruleType: 'position',
           targetName: '',
-          startType: '',
-          deptGroup: '',
-          remindHours: '',
-          remindWay: ['站内信']
+          targetIds: [],
+          startType: '针对所有公司,所有部门',
+          startTargetName: '',
+          startTargetIds: [],
+          startTargetType: '',
+          deptGroup: ''
         }
       }
       this.approvalDialogVisible = true
     },
     handleRuleTypeChange() {
-      this.approvalDraft.startType = ''
+      this.approvalDraft.startType = '针对所有公司,所有部门'
       this.approvalDraft.targetName = ''
+      this.approvalDraft.targetIds = []
+      this.approvalDraft.startTargetName = ''
+      this.approvalDraft.startTargetIds = []
+      this.approvalDraft.startTargetType = ''
       this.approvalDraft.deptGroup = ''
+      this.targetConfirmedName = ''
+      this.startConfirmedName = ''
     },
     handlePick(type) {
-      this.$modal.msgInfo(type === 'position'
-        ? '职位选择待接入，可直接输入职位名称'
-        : '人员选择待接入，可直接输入审批人')
+      if (type === 'person') {
+        this.orgPickerVisible = true
+        return
+      }
+      if (type === 'position') {
+        this.openPositionPicker()
+        return
+      }
+      this.$modal.msgInfo('请选择支持选人的审批规则类型')
+    },
+    /** 打开职位选择弹窗，数据来自系统管理的职位管理 */
+    openPositionPicker() {
+      this.positionKeyword = ''
+      this.positionSelectedId = null
+      const names = String(this.approvalDraft.targetName || '').split(/[,，、]/).map(n => n.trim()).filter(Boolean)
+      const matched = (this.positionOptions || []).find(item => names.indexOf(item.positionName) > -1)
+      this.positionSelectedId = matched ? matched.positionId : null
+      this.positionPickerVisible = true
+      this.positionLoading = true
+      optionPositionSelect().then(response => {
+        this.positionOptions = (response && response.data) || []
+        this.positionLoading = false
+      }).catch(() => {
+        this.positionOptions = []
+        this.positionLoading = false
+        this.$modal.msgError('职位列表加载失败，请检查「职位管理」权限')
+      })
+    },
+    handlePositionRowClick(row) {
+      this.positionSelectedId = row.positionId
+    },
+    handlePositionConfirm() {
+      const selected = this.positionOptions.find(item => item.positionId === this.positionSelectedId)
+      if (!selected) {
+        this.$modal.msgWarning('请先选择一个职位')
+        return
+      }
+      this.approvalDraft.targetName = selected.positionName
+      this.approvalDraft.targetIds = [selected.positionId]
+      this.approvalDraft.targetType = 'position'
+      this.targetConfirmedName = selected.positionName
+      this.positionPickerVisible = false
+    },
+    /** 树形选人确认回填：targetName 兼容现有展示与保存逻辑，targetIds 供精确识别具体审批人 */
+    handleOrgUserConfirm(payload) {
+      this.approvalDraft.targetName = payload.targetName
+      this.approvalDraft.targetIds = (payload.targetIds || []).slice()
+      this.targetConfirmedName = payload.targetName
+    },
+    handleTargetNameInput(val) {
+      if (val !== this.targetConfirmedName) {
+        this.approvalDraft.targetIds = []
+      }
+    },
+    handleStartTypeChange() {
+      this.approvalDraft.startTargetName = ''
+      this.approvalDraft.startTargetIds = []
+      this.approvalDraft.startTargetType = ''
+      this.startConfirmedName = ''
+    },
+    handleStartNameInput(val) {
+      if (val !== this.startConfirmedName) {
+        this.approvalDraft.startTargetIds = []
+        this.approvalDraft.startTargetType = this.startPickerMode
+      }
+    },
+    /** 发起范围选人/选部门/选公司确认回填 */
+    handleStartConfirm(payload) {
+      this.approvalDraft.startTargetName = payload.targetName
+      this.approvalDraft.startTargetIds = (payload.targetIds || []).slice()
+      this.approvalDraft.startTargetType = payload.targetType || this.startPickerMode
+      this.startConfirmedName = payload.targetName
+    },
+    /** 列表中展示发起范围的具体对象 */
+    startTargetOf(row) {
+      const map = {
+        '个人发起': '发起人',
+        '部门发起': '发起部门',
+        '公司发起': '发起公司'
+      }
+      return map[row.startType] && row.startTargetName
+        ? map[row.startType] + '：' + row.startTargetName
+        : ''
     },
     removeApproval(index) {
       this.form.approvalConfigs.splice(index, 1)
@@ -436,7 +651,20 @@ export default {
         this.$modal.msgWarning(draft.ruleType === 'position' ? '请填写审批职位' : '请填写审批人')
         return
       }
+      if (this.startTargetLabel && !draft.startTargetName) {
+        this.$modal.msgWarning('请填写' + this.startTargetLabel)
+        return
+      }
       const item = JSON.parse(JSON.stringify(draft))
+      delete item.remindHours
+      delete item.remindWay
+      if (!this.startTargetLabel) {
+        delete item.startTargetName
+        delete item.startTargetIds
+        delete item.startTargetType
+      } else {
+        item.startTargetType = item.startTargetType || this.startPickerMode
+      }
       item.ruleTypeName = this.approvalRuleTypeName(draft.ruleType)
       if (this.approvalEditIndex >= 0) {
         this.$set(this.form.approvalConfigs, this.approvalEditIndex, item)
@@ -509,11 +737,6 @@ export default {
   font-size: 12px;
   color: #909399;
 }
-.cfg-checkbox-group {
-  display: inline-block;
-  margin-left: 12px;
-  vertical-align: middle;
-}
 .node-actions {
   padding: 16px 0 8px;
   border-top: 1px solid #f2f3f5;
@@ -540,7 +763,34 @@ export default {
 .tab-muted {
   color: #c0c4cc;
 }
+.tab-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #909399;
+}
 .approval-dialog /deep/ .el-form-item {
   margin-bottom: 16px;
+}
+.approval-dialog-tip {
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #f56c6c;
+  background: #fef0f0;
+  border-radius: 4px;
+}
+.position-picker-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.position-picker-search {
+  width: 260px;
+}
+.position-picker-tip {
+  font-size: 12px;
+  color: #909399;
 }
 </style>

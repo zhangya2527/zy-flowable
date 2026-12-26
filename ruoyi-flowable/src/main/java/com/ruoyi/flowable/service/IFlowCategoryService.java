@@ -77,6 +77,32 @@ public interface IFlowCategoryService
     int bindProcDef(Long categoryId, String procDefKey);
 
     /**
+     * 查询分类下已关联的流程列表（每个KEY取最新版本，含名称、版本、状态）
+     *
+     * @param categoryId 分类ID
+     * @return 已关联流程
+     */
+    List<FlowProcOptionDto> listCategoryProcDefs(Long categoryId);
+
+    /**
+     * 给分类绑定流程定义（支持多流程，自动同步主流程字段）
+     *
+     * @param categoryId 分类ID
+     * @param procDefKey 流程定义KEY
+     * @return 结果
+     */
+    int bindCategoryProcDef(Long categoryId, String procDefKey);
+
+    /**
+     * 解除分类与流程定义的绑定
+     *
+     * @param categoryId 分类ID
+     * @param procDefKey 流程定义KEY
+     * @return 结果
+     */
+    int unbindCategoryProcDef(Long categoryId, String procDefKey);
+
+    /**
      * 校验同级分类名称是否唯一
      *
      * @param flowCategory 流程分类

@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.system.mapper.SysPositionGroupMapper">
+
+	<resultMap type="SysPositionGroup" id="SysPositionGroupResult">
+		<id     property="groupId"      column="group_id"     />
+		<result property="groupName"    column="group_name"   />
+		<result property="orderNum"     column="order_num"    />
+		<result property="level"        column="level"        />
+		<result property="positionNames" column="position_names" />
+		<result property="createBy"     column="create_by"    />
+		<result property="createTime"   column="create_time"  />
+		<result property="updateBy"     column="update_by"    />
+		<result property="updateTime"   column="update_time"  />
+		<result property="remark"       column="remark"       />
+	</resultMap>
+
+	<sql id="selectGroupVo">
+        select g.group_id, g.group_name, g.order_num, g.level, g.create_by, g.create_time,
+               g.update_by, g.update_time, g.remark,
+               (select group_concat(p.position_name order by p.order_num, p.position_id separator ',')
+                  from sys_position_group_item gi
+                  join sys_position p on p.position_id = gi.position_id
+                 where gi.group_id = g.group_id) as position_names
+        from sys_position_group g
+    </sql>
+
+	<select id="selectGroupList" parameterType="SysPositionGroup" resultMap="SysPositionGroupResult">
+	    <include refid="selectGroupVo"/>
+		<where>
+			<if test="groupName != null and groupName != ''">
+				AND g.group_name like concat('%', #{groupName}, '%')
+			</if>
+			<if test="level != null">
+				AND g.level = #{level}
+			</if>
+			<if test="params.beginTime != null and params.beginTime != ''">
+				AND g.create_time &gt;= #{params.beginTime}
+			</if>
+			<if test="params.endTime != null and params.endTime != ''">
+				AND g.create_time &lt;= #{params.endTime}
+			</if>
+		</where>
+		order by g.order_num asc, g.group_id asc
+	</select>
+
+	<select id="selectGroupAll" resultMap="SysPositionGroupResult">
+	    <include refid="selectGroupVo"/>
+		order by g.order_num asc, g.group_id asc
+	</select>
+
+	<select id="selectGroupById" parameterType="Long" resultMap="SysPositionGroupResult">
+	    <include refid="selectGroupVo"/>
+		where g.group_id = #{groupId}
+	</select>
+
+	<select id="checkGroupNameUnique" parameterType="String" resultMap="SysPositionGroupResult">
+	    <include refid="selectGroupVo"/>
+		where g.group_name = #{groupName} limit 1
+	</select>
+
+	<insert id="insertGroup" parameterType="SysPositionGroup" useGeneratedKeys="true" keyProperty="groupId">
+		insert into sys_position_group(
+			<if test="groupName != null and groupName != ''">group_name,</if>
+			<if test="orderNum != null">order_num,</if>
+			<if test="level != null">level,</if>
+			<if test="remark != null and remark != ''">remark,</if>
+			<if test="createBy != null and createBy != ''">create_by,</if>
+			create_time
+		)values(
+			<if test="groupName != null and groupName != ''">#{groupName},</if>
+			<if test="orderNum != null">#{orderNum},</if>
+			<if test="level != null">#{level},</if>
+			<if test="remark != null and remark != ''">#{remark},</if>
+			<if test="createBy != null and createBy != ''">#{createBy},</if>
+			sysdate()
+		)
+	</insert>
+
+	<update id="updateGroup" parameterType="SysPositionGroup">
+		update sys_position_group
+		<set>
+			<if test="groupName != null and groupName != ''">group_name = #{groupName},</if>
+			<if test="orderNum != null">order_num = #{orderNum},</if>
+			<if test="level != null">level = #{level},</if>
+			<if test="remark != null">remark = #{remark},</if>
+			<if test="updateBy != null and updateBy != ''">update_by = #{updateBy},</if>
+			update_time = sysdate()
+		</set>
+		where group_id = #{groupId}
+	</update>
+
+	<delete id="deleteGroupByIds">
+		delete from sys_position_group where group_id in
+		<foreach collection="array" item="groupId" open="(" separator="," close=")">
+			#{groupId}
+		</foreach>
+	</delete>
+
+	<select id="selectGroupPositionIds" parameterType="Long" resultType="java.lang.Long">
+		select position_id from sys_position_group_item where group_id = #{groupId}
+	</select>
+
+	<delete id="deleteGroupItemsByGroupId">
+		delete from sys_position_group_item where group_id = #{groupId}
+	</delete>
+
+	<insert id="insertGroupItems">
+		insert into sys_position_group_item(group_id, position_id) values
+		<foreach collection="positionIds" item="positionId" separator="," >
+			(#{groupId}, #{positionId})
+		</foreach>
+	</insert>
+
+	<delete id="deleteGroupItemsByPositionIds">
+		delete from sys_position_group_item where position_id in
+		<foreach collection="array" item="positionId" open="(" separator="," close=")">
+			#{positionId}
+		</foreach>
+	</delete>
+
+	<!-- L1 公司：组织管理-公司管理数据 -->
+	<select id="selectOrgCompanies" resultType="java.util.Map">
+		select id as id,
+		       comp_name as compName,
+		       parent_id as parentId,
+		       morder as morder,
+		       status as status
+		from org_company
+		where ifnull(status, '启用') &lt;&gt; '禁用'
+		order by parent_id asc, morder asc, id asc
+	</select>
+
+	<!-- L2 部门：组织管理-部门管理数据 -->
+	<select id="selectOrgDepartments" resultType="java.util.Map">
+		select id as id,
+		       dept_name as deptName,
+		       company_id as companyId,
+		       morder as morder,
+		       grade as grade
+		from org_department
+		order by company_id asc, morder asc, id asc
+	</select>
+
+	<!-- L3 职位：组织管理-职位管理数据（项目未开启 mapUnderscoreToCamelCase，统一使用驼峰别名） -->
+	<select id="selectOrgPositions" resultType="SysPosition">
+		select position_id            as positionId,
+		       position_name         as positionName,
+		       dept_id               as deptId,
+		       company_id            as companyId,
+		       order_num             as orderNum,
+		       is_virtual            as isVirtual,
+		       status                as status,
+		       employee_names_snapshot as employeeNamesSnapshot
+		from sys_position
+		order by order_num asc, position_id asc
+	</select>
+
+	<!-- L4 已绑定人员：职位与人员绑定关系 -->
+	<select id="selectOrgPositionUsers" resultType="SysPositionGroupTree">
+		select pu.position_id as positionId,
+		       u.user_id     as userId,
+		       u.user_name   as userName,
+		       concat(u.nick_name, '(', u.user_name, ')') as label
+		from sys_position_user pu
+		join sys_user u on u.user_id = pu.user_id
+		order by pu.position_id asc, u.user_id asc
+	</select>
+
+</mapper>

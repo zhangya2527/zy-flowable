@@ -9,6 +9,23 @@ export function listDefinition(query) {
   })
 }
 
+// 获取当前用户后端自定义判断条件变量（如发起公司），可按发起职位身份计算
+export function customVariables(positionId) {
+  return request({
+    url: '/flowable/definition/customVariables',
+    method: 'get',
+    params: positionId != null ? { positionId } : {}
+  })
+}
+
+// 获取当前登录人的流程起草身份列表（公司-部门-职位）
+export function startIdentities() {
+  return request({
+    url: '/flowable/definition/startIdentities',
+    method: 'get'
+  })
+}
+
 // 部署流程实例
 export function definitionStart(procDefId, data) {
   return request({

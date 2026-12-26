@@ -11,6 +11,7 @@ import com.ruoyi.common.core.domain.entity.SysDept;
 import com.ruoyi.common.core.domain.entity.SysRole;
 import com.ruoyi.common.core.domain.entity.SysUser;
 import com.ruoyi.flowable.common.enums.FlowComment;
+import com.ruoyi.flowable.domain.FlowTodoAuthorization;
 import com.ruoyi.common.exception.CustomException;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.flowable.domain.dto.*;
@@ -23,6 +24,7 @@ import com.ruoyi.flowable.flow.FindNextNodeUtil;
 import com.ruoyi.flowable.flow.FlowableUtils;
 import com.ruoyi.flowable.service.IFlowNodeService;
 import com.ruoyi.flowable.service.IFlowTaskService;
+import com.ruoyi.flowable.service.IFlowTodoAuthService;
 import com.ruoyi.flowable.service.ISysDeployFormService;
 import com.ruoyi.flowable.service.ISysFormService;
 import com.ruoyi.system.domain.SysForm;
@@ -41,6 +43,7 @@ import org.flowable.engine.ProcessEngineConfiguration;
 import org.flowable.engine.history.HistoricActivityInstance;
 import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.history.HistoricProcessInstanceQuery;
+import org.flowable.variable.api.history.HistoricVariableInstance;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
@@ -76,6 +79,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTaskService {
 
+    /** 中止流程写入历史实例的删除原因，同时作为幂等判定标记 */
+    private static final String FLOW_ABORT_REASON = "流程已中止";
+
     @Resource
     private ISysUserService sysUserService;
     @Resource
@@ -88,6 +94,85 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
     private ISysFormService sysFormService;
     @Resource
     private IFlowNodeService flowNodeService;
+    @Resource
+    private IFlowTodoAuthService flowTodoAuthService;
+
+    /**
+     * 判断当前登录人是否为该任务的「代办代理人」，返回命中的授权记录。
+     * 命中条件：任务 assignee 为授权人、当前人为代理人、流程KEY在授权范围、授权在有效期内。
+     *
+     * @param task 任务
+     * @return 命中的授权记录；否则返回 null
+     */
+    private FlowTodoAuthorization findAuthForTask(Task task) {
+        if (task == null || StringUtils.isBlank(task.getAssignee())) {
+            return null;
+        }
+        Long currentUserId = SecurityUtils.getUserId();
+        // assignee 是当前人时不属于代办
+        if (task.getAssignee().equals(String.valueOf(currentUserId))) {
+            return null;
+        }
+        Long authorizerId;
+        try {
+            authorizerId = Long.valueOf(task.getAssignee());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        // 取当前流程定义KEY
+        String procDefKey = null;
+        try {
+            ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
+                    .processDefinitionId(task.getProcessDefinitionId()).singleResult();
+            if (pd != null) {
+                procDefKey = pd.getKey();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return flowTodoAuthService.matchEffective(currentUserId, authorizerId, procDefKey);
+    }
+
+    /**
+     * 校验当前登录人是否有权办理该任务：任务办理人本人 / 有效代办授权代理人 / 无办理人的候选任务。
+     * 代办代理人拥有与审批人一致的流程操作权限（审批、驳回、退回、转办、加签）。
+     *
+     * @param task   任务
+     * @param action 操作名称，用于错误提示
+     * @return 命中的代办授权记录；本人或候选任务办理时返回 null
+     */
+    private FlowTodoAuthorization assertCanHandleTask(Task task, String action) {
+        if (task == null) {
+            throw new CustomException("任务不存在或已处理，无法" + action);
+        }
+        String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
+        if (StringUtils.isNotBlank(task.getAssignee()) && !task.getAssignee().equals(currentUserId)) {
+            FlowTodoAuthorization proxyAuth = findAuthForTask(task);
+            if (proxyAuth == null) {
+                throw new CustomException("当前任务由 " + getUserName(task.getAssignee()) + " 办理，您无权" + action);
+            }
+            return proxyAuth;
+        }
+        return null;
+    }
+
+    /**
+     * 代办留痕：记录代理人代授权人执行的操作（写入 AUTH_PROXY 类型意见，流转记录可见）。
+     */
+    private void addProxyTrace(Task task, FlowTodoAuthorization proxyAuth, String action) {
+        if (proxyAuth == null) {
+            return;
+        }
+        String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
+        String proxyName = StringUtils.defaultIfBlank(proxyAuth.getProxyName(), getUserName(currentUserId));
+        String authorizerName = StringUtils.defaultIfBlank(proxyAuth.getAuthorizerName(), getUserName(task.getAssignee()));
+        String trace = "【代办授权】" + proxyName + " 代 " + authorizerName + " " + action;
+        try {
+            taskService.addComment(task.getId(), task.getProcessInstanceId(), FlowComment.AUTH_PROXY.getType(), trace);
+        } catch (Exception e) {
+            log.warn("代办留痕失败：{}", e.getMessage());
+        }
+    }
 
     /**
      * 完成任务
@@ -102,14 +187,28 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
             return AjaxResult.error("任务不存在");
         }
         String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
-        if (StringUtils.isNotBlank(task.getAssignee()) && !task.getAssignee().equals(currentUserId)) {
-            return AjaxResult.error("当前任务由 " + getUserName(task.getAssignee()) + " 办理，您只能发表加签意见");
+        // 代办授权：若当前人是该任务授权人的有效代理人，则放行办理，否则按原逻辑拦截
+        FlowTodoAuthorization proxyAuth = findAuthForTask(task);
+        boolean isProxy = proxyAuth != null;
+        if (StringUtils.isNotBlank(task.getAssignee()) && !task.getAssignee().equals(currentUserId) && !isProxy) {
+            return AjaxResult.error("当前任务由 " + getUserName(task.getAssignee()) + " 办理，您无权审批任务");
         }
+        // 代办留痕必须在任务完成前写入：complete 后任务被删除，addComment 将无法挂到该任务上
+        addProxyTrace(task, proxyAuth, "审批通过了任务");
+        String procDefKey = resolveProcDefKey(task.getProcessDefinitionId());
+        // 知会节点：无论前端传什么意见，统一写入「已知会」并标记独立意见类型，审批历史结果展示为「已知会」
+        boolean notify = flowNodeService.isNotifyNode(procDefKey, task.getTaskDefinitionKey());
+        // 驳回到起始/填写申请节点后的重新提交使用独立意见类型，审批历史结果展示为「重新提交」
+        boolean resubmit = !notify && flowNodeService.isInitiatorNode(procDefKey, task.getTaskDefinitionKey());
+        String commentType = notify ? FlowComment.NOTIFY.getType()
+                : (resubmit ? FlowComment.RESUBMIT.getType() : FlowComment.NORMAL.getType());
+        String commentText = notify ? "已知会"
+                : (resubmit && StringUtils.isBlank(taskVo.getComment()) ? "申请人重新提交" : taskVo.getComment());
         if (DelegationState.PENDING.equals(task.getDelegationState())) {
             taskService.addComment(taskVo.getTaskId(), taskVo.getInstanceId(), FlowComment.DELEGATE.getType(), taskVo.getComment());
             taskService.resolveTask(taskVo.getTaskId(), taskVo.getVariables());
         } else {
-            taskService.addComment(taskVo.getTaskId(), taskVo.getInstanceId(), FlowComment.NORMAL.getType(), taskVo.getComment());
+            taskService.addComment(taskVo.getTaskId(), taskVo.getInstanceId(), commentType, commentText);
             Long userId = SecurityUtils.getLoginUser().getUser().getUserId();
             taskService.setAssignee(taskVo.getTaskId(), userId.toString());
             taskService.complete(taskVo.getTaskId(), taskVo.getVariables());
@@ -142,10 +241,14 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
         }
         // 当前任务 task
         Task task = taskService.createTaskQuery().taskId(flowTaskVo.getTaskId()).singleResult();
-        String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
-        if (StringUtils.isNotBlank(task.getAssignee()) && !task.getAssignee().equals(currentUserId)) {
-            throw new CustomException("当前任务由 " + getUserName(task.getAssignee()) + " 办理，您只能发表加签意见");
+        // 权限校验：办理人本人 / 有效代办代理人放行；被加签邀请人只能发表意见
+        FlowTodoAuthorization proxyAuth = assertCanHandleTask(task, "驳回流程");
+        // 必填参数：驳回原因
+        if (StringUtils.isBlank(flowTaskVo.getComment())) {
+            throw new CustomException("驳回原因不能为空");
         }
+        // 代办留痕
+        addProxyTrace(task, proxyAuth, "驳回了任务");
         // 获取流程定义信息
         ProcessDefinition processDefinition = repositoryService.createProcessDefinitionQuery().processDefinitionId(task.getProcessDefinitionId()).singleResult();
         // 获取所有节点信息
@@ -169,7 +272,13 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
         // 深度优先算法思想：延边迭代深入
         List<UserTask> parentUserTaskList = FlowableUtils.iteratorFindParentUserTasks(source, null, null);
         if (parentUserTaskList == null || parentUserTaskList.size() == 0) {
-            throw new CustomException("当前节点为初始任务节点，不能驳回");
+            // 首个用户任务节点（如「填写申请」）没有上游节点可退回：
+            // 不终止流程，仅记录驳回意见，任务保留在当前节点，发起人可重新填写后再次提交，单号不变。
+            // 重新指派办理人，确保驳回后任务仍落在发起人（INITIATOR 配置）名下。
+            taskService.addComment(task.getId(), task.getProcessInstanceId(), FlowComment.REJECT.getType(),
+                    flowTaskVo.getComment());
+            applyNodeAssignees(task.getProcessInstanceId());
+            return;
         }
         // 获取活动 ID 即节点 Key
         List<String> parentUserTaskKeyList = new ArrayList<>();
@@ -266,11 +375,22 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void taskReturn(FlowTaskVo flowTaskVo) {
-        if (taskService.createTaskQuery().taskId(flowTaskVo.getTaskId()).singleResult().isSuspended()) {
-            throw new CustomException("任务处于挂起状态");
-        }
         // 当前任务 task
         Task task = taskService.createTaskQuery().taskId(flowTaskVo.getTaskId()).singleResult();
+        if (Objects.isNull(task)) {
+            throw new CustomException("任务不存在或已处理，无法退回");
+        }
+        if (task.isSuspended()) {
+            throw new CustomException("任务处于挂起状态");
+        }
+        // 权限校验：办理人本人 / 有效代办代理人放行；被加签邀请人只能发表意见
+        FlowTodoAuthorization proxyAuth = assertCanHandleTask(task, "退回任务");
+        // 必填参数：目标节点
+        if (StringUtils.isBlank(flowTaskVo.getTargetKey())) {
+            throw new CustomException("请选择要退回的节点");
+        }
+        // 代办留痕
+        addProxyTrace(task, proxyAuth, "退回了任务");
         // 获取流程定义信息
         ProcessDefinition processDefinition = repositoryService.createProcessDefinitionQuery().processDefinitionId(task.getProcessDefinitionId()).singleResult();
         // 获取所有节点信息
@@ -457,9 +577,8 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
             throw new CustomException("任务不存在");
         }
         String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
-        if (StringUtils.isNotBlank(task.getAssignee()) && !task.getAssignee().equals(currentUserId)) {
-            throw new CustomException("当前任务由 " + getUserName(task.getAssignee()) + " 办理，您只能发表加签意见");
-        }
+        // 权限校验：办理人本人 / 有效代办代理人放行；被加签邀请人只能发表意见
+        FlowTodoAuthorization proxyAuth = assertCanHandleTask(task, "转办任务");
         // 转办接收人不能是自己
         if (flowTaskVo.getAssignee().equals(currentUserId)) {
             throw new CustomException("不能将任务转办给自己");
@@ -478,6 +597,12 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
         // 记录转办前办理人（即转办人）：优先取任务上的 assignee，无则取当前登录人
         String fromUserId = StringUtils.isNotBlank(task.getAssignee()) ? task.getAssignee() : currentUserId;
         String fromName = formatUser(fromUserId);
+        // 代办场景：转办人展示为「代理人（代 授权人）」，明确代办身份
+        if (proxyAuth != null) {
+            String proxyName = StringUtils.defaultIfBlank(proxyAuth.getProxyName(), getUserName(currentUserId));
+            String authorizerName = StringUtils.defaultIfBlank(proxyAuth.getAuthorizerName(), formatUser(fromUserId));
+            fromName = proxyName + "（代 " + authorizerName + "）";
+        }
         String toName = formatUser(flowTaskVo.getAssignee());
 
         // 直接转派就可以覆盖掉之前的
@@ -618,7 +743,7 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
         flowTask.setFinishTime(hisIns.getEndTime());
         flowTask.setProcInsId(hisIns.getId());
         // 发起时填写的流程主题，用于区分同一流程的多次申请
-        flowTask.setProcInstName(hisIns.getName());
+        flowTask.setProcInstName(resolveProcessSubject(hisIns.getName()));
 
         // 申请者与申请者公司
         String startUserId = hisIns.getStartUserId();
@@ -636,6 +761,8 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                 log.warn("流程实例 {} 发起人ID格式非法: {}", hisIns.getId(), startUserId);
             }
         }
+        // 发起时确认的职位身份优先于用户默认部门解析
+        applyStartIdentity(flowTask, hisIns.getId());
 
         // 当前是否仍有活动任务：状态不能只看历史实例的结束时间，必须同时确认没有待办任务
         List<Task> taskList = taskService.createTaskQuery().processInstanceId(hisIns.getId()).list();
@@ -684,15 +811,26 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                 }
             }
         } else {
-            // 无活动任务：仅为详情回显保留最后一个历史任务的 ID/名称，不回填办理人
+            // 无活动任务：流程虽已结束（含首节点驳回终止），但列表仍展示“当前节点/接收日期/当前参与者”，
+            // 因此回填最后一个历史任务的节点名、创建时间与办理人，避免出现“有节点、无参与者”的空缺。
             List<HistoricTaskInstance> historicTaskInstance = historyService.createHistoricTaskInstanceQuery()
                     .processInstanceId(hisIns.getId())
                     .orderByHistoricTaskInstanceEndTime()
                     .desc()
                     .list();
             if (CollectionUtils.isNotEmpty(historicTaskInstance)) {
-                flowTask.setTaskId(historicTaskInstance.get(0).getId());
-                flowTask.setTaskName(historicTaskInstance.get(0).getName());
+                HistoricTaskInstance lastTask = historicTaskInstance.get(0);
+                flowTask.setTaskId(lastTask.getId());
+                flowTask.setTaskName(lastTask.getName());
+                flowTask.setTaskCreateTime(lastTask.getCreateTime());
+                if (StringUtils.isNotBlank(lastTask.getAssignee())) {
+                    SysUser sysUser = sysUserService.selectUserById(Long.parseLong(lastTask.getAssignee()));
+                    if (Objects.nonNull(sysUser)) {
+                        flowTask.setAssigneeId(sysUser.getUserId());
+                        flowTask.setAssigneeName(sysUser.getNickName());
+                        flowTask.setAssigneeDeptName(Objects.nonNull(sysUser.getDept()) ? sysUser.getDept().getDeptName() : "");
+                    }
+                }
             }
         }
         return flowTask;
@@ -918,6 +1056,53 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
     }
 
     /**
+     * 中止流程：仅在流程被驳回到起始（填写申请）节点时允许。
+     * 立即删除运行实例，终止所有活动节点与后续步骤；重复触发幂等返回，不抛异常。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public AjaxResult abortProcess(FlowTaskVo flowTaskVo) {
+        String procInsId = flowTaskVo == null ? null : flowTaskVo.getInstanceId();
+        if (StringUtils.isBlank(procInsId)) {
+            throw new CustomException("流程实例ID不能为空");
+        }
+        ProcessInstance running = runtimeService.createProcessInstanceQuery()
+                .processInstanceId(procInsId).singleResult();
+        if (running == null) {
+            HistoricProcessInstance hisIns = historyService.createHistoricProcessInstanceQuery()
+                    .processInstanceId(procInsId).singleResult();
+            if (hisIns != null && FLOW_ABORT_REASON.equals(hisIns.getDeleteReason())) {
+                return AjaxResult.success(FLOW_ABORT_REASON);
+            }
+            return AjaxResult.error("流程未运行或已中止，无需重复操作");
+        }
+        List<Task> activeTasks = taskService.createTaskQuery().processInstanceId(procInsId).list();
+        if (CollectionUtils.isEmpty(activeTasks)) {
+            return AjaxResult.error("流程未运行或已中止，无需重复操作");
+        }
+        // 仅当当前停留在起始/填写申请节点时（正常发起会自动跳过，停留该节点说明被驳回）允许中止
+        Task applyTask = null;
+        for (Task activeTask : activeTasks) {
+            String procDefKey = resolveProcDefKey(activeTask.getProcessDefinitionId());
+            if (flowNodeService.isInitiatorNode(procDefKey, activeTask.getTaskDefinitionKey())) {
+                applyTask = activeTask;
+                break;
+            }
+        }
+        if (applyTask == null) {
+            throw new CustomException("仅在流程被驳回到起始节点时允许中止流程");
+        }
+        // 权限校验：办理人本人 / 有效代办代理人
+        FlowTodoAuthorization proxyAuth = assertCanHandleTask(applyTask, "中止流程");
+        // 中止留痕需在删除运行实例前写入，否则任务已被清除
+        String abortComment = StringUtils.isBlank(flowTaskVo.getComment()) ? FLOW_ABORT_REASON : flowTaskVo.getComment();
+        taskService.addComment(applyTask.getId(), procInsId, FlowComment.STOP.getType(), abortComment);
+        addProxyTrace(applyTask, proxyAuth, "中止了流程");
+        runtimeService.deleteProcessInstance(procInsId, FLOW_ABORT_REASON);
+        return AjaxResult.success(FLOW_ABORT_REASON);
+    }
+
+    /**
      * 撤回流程  目前存在错误
      *
      * @param flowTaskVo
@@ -982,70 +1167,217 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
     @Override
     public AjaxResult todoList(FlowQueryVo queryVo) {
         Page<FlowTaskDto> page = new Page<>();
-        // 只查看自己的数据（办理人 + 候选角色 + 候选用户/加签邀请人）
         SysUser sysUser = SecurityUtils.getLoginUser().getUser();
         String userId = sysUser.getUserId().toString();
         List<String> roleIds = sysUser.getRoles().stream()
                 .map(role -> role.getRoleId().toString())
                 .collect(Collectors.toList());
+
+        // ① 我自己的待办（办理人 + 候选角色 + 候选用户/加签邀请人）
         // 说明：Flowable 中每个 or()...endOr() 是独立的 OR 分组，分组之间用 AND 连接，
-        // 不能用三段独立 or() 表达“办理人 或 候选”，否则会变成三者必须同时满足，导致查不到待办。
-        // taskCandidateOrAssigned 内部生成 (ASSIGNEE_ = userId OR 候选用户/候选组命中) 的单一条件；
-        // ignoreAssigneeValue() 进一步放开候选分支对 ASSIGNEE_ is null 的限制，
+        // taskCandidateOrAssigned 内部生成 (ASSIGNEE_ = userId OR 候选用户/候选组命中)；
+        // ignoreAssigneeValue() 放开候选分支对 ASSIGNEE_ is null 的限制，
         // 使加签征询期间任务仍留在原办理人身上时，受邀候选人也能在待办中看到。
-        TaskQuery taskQuery = taskService.createTaskQuery()
+        TaskQuery myQuery = taskService.createTaskQuery()
                 .active()
                 .includeProcessVariables()
                 .taskCandidateGroupIn(roleIds)
                 .taskCandidateOrAssigned(userId)
-                .ignoreAssigneeValue()
-                .orderByTaskCreateTime().desc();
-
-//        TODO 传入名称查询不到数据?
+                .ignoreAssigneeValue();
         if (StringUtils.isNotBlank(queryVo.getName())) {
-            taskQuery.processDefinitionNameLike(queryVo.getName());
+            myQuery.processDefinitionNameLike(queryVo.getName());
         }
-        page.setTotal(taskQuery.count());
-        List<Task> taskList = taskQuery.listPage(queryVo.getPageSize() * (queryVo.getPageNum() - 1), queryVo.getPageSize());
-        List<FlowTaskDto> flowList = new ArrayList<>();
-        for (Task task : taskList) {
-            FlowTaskDto flowTask = new FlowTaskDto();
-            // 当前流程信息
-            flowTask.setTaskId(task.getId());
-            flowTask.setTaskDefKey(task.getTaskDefinitionKey());
-            flowTask.setCreateTime(task.getCreateTime());
-            flowTask.setProcDefId(task.getProcessDefinitionId());
-            flowTask.setExecutionId(task.getExecutionId());
-            flowTask.setTaskName(task.getName());
-            // 流程定义信息
-            ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
-                    .processDefinitionId(task.getProcessDefinitionId())
-                    .singleResult();
-            flowTask.setDeployId(pd.getDeploymentId());
-            flowTask.setProcDefName(pd.getName());
-            flowTask.setProcDefVersion(pd.getVersion());
-            flowTask.setProcInsId(task.getProcessInstanceId());
+        List<Task> allTasks = new ArrayList<>(myQuery.orderByTaskCreateTime().desc().list());
 
-            // 流程发起人信息
-            HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
-                    .processInstanceId(task.getProcessInstanceId())
-                    .singleResult();
-            SysUser startUser = sysUserService.selectUserById(Long.parseLong(historicProcessInstance.getStartUserId()));
-            flowTask.setStartUserId(startUser.getUserId().toString());
-            flowTask.setStartUserName(startUser.getNickName());
-            flowTask.setStartDeptName(Objects.nonNull(startUser.getDept()) ? startUser.getDept().getDeptName() : "");
-            flowTask.setStartCompanyName(Objects.nonNull(startUser.getDept()) ? resolveCompanyName(startUser.getDept()) : "");
-            flowTask.setProcInstName(historicProcessInstance.getName());
-            flowTask.setApplyTime(historicProcessInstance.getStartTime());
-            flowTask.setTaskCreateTime(task.getCreateTime());
-            if (Objects.nonNull(task.getCreateTime())) {
-                flowTask.setStayText(getDate(System.currentTimeMillis() - task.getCreateTime().getTime()));
+        // ② 代办授权：当前人作为代理人，把授权人（指定流程、有效期内）的待办也纳入
+        List<FlowTodoAuthorization> effectiveAuths = flowTodoAuthService.listEffectiveForProxy(sysUser.getUserId());
+        if (!effectiveAuths.isEmpty()) {
+            // 按流程KEY分组：procDefKey -> 授权人ID集合
+            Map<String, Set<String>> authorizersByProcDef = new HashMap<>();
+            for (FlowTodoAuthorization auth : effectiveAuths) {
+                if (auth.getAuthorizerId() == null || StringUtils.isBlank(auth.getProcDefKeys())) {
+                    continue;
+                }
+                for (String key : auth.getProcDefKeys().split(",")) {
+                    String k = key.trim();
+                    if (StringUtils.isBlank(k)) {
+                        continue;
+                    }
+                    authorizersByProcDef.computeIfAbsent(k, s -> new HashSet<>())
+                            .add(String.valueOf(auth.getAuthorizerId()));
+                }
+            }
+            if (!authorizersByProcDef.isEmpty()) {
+                // 按 assignee 批量查这些授权人的活动任务
+                Set<String> allAuthorizerIds = new HashSet<>();
+                authorizersByProcDef.values().forEach(allAuthorizerIds::addAll);
+                List<Task> authorizedTasks = taskService.createTaskQuery()
+                        .active()
+                        .includeProcessVariables()
+                        .taskAssigneeIds(new ArrayList<>(allAuthorizerIds))
+                        .orderByTaskCreateTime().desc().list();
+                // 过滤：任务流程KEY需在该授权人被授权的KEY范围内，且不与已有任务重复
+                Set<String> existingIds = new HashSet<>();
+                for (Task t : allTasks) {
+                    existingIds.add(t.getId());
+                }
+                for (Task t : authorizedTasks) {
+                    if (existingIds.contains(t.getId())) {
+                        continue;
+                    }
+                    String procDefKey = resolveProcDefKey(t.getProcessDefinitionId());
+                    Set<String> keys = authorizersByProcDef.get(procDefKey);
+                    if (keys != null && keys.contains(t.getAssignee())) {
+                        allTasks.add(t);
+                        existingIds.add(t.getId());
+                    }
+                }
+            }
+        }
+
+        // 按创建时间统一排序
+        allTasks.sort((a, b) -> {
+            if (a.getCreateTime() == null && b.getCreateTime() == null) {
+                return 0;
+            }
+            if (a.getCreateTime() == null) {
+                return 1;
+            }
+            if (b.getCreateTime() == null) {
+                return -1;
+            }
+            return b.getCreateTime().compareTo(a.getCreateTime());
+        });
+
+        // 统一分页
+        int total = allTasks.size();
+        int pageNum = Objects.isNull(queryVo.getPageNum()) || queryVo.getPageNum() < 1 ? 1 : queryVo.getPageNum();
+        int pageSize = Objects.isNull(queryVo.getPageSize()) || queryVo.getPageSize() < 1 ? 10 : queryVo.getPageSize();
+        int fromIndex = Math.min(pageSize * (pageNum - 1), total);
+        int toIndex = Math.min(fromIndex + pageSize, total);
+        List<Task> pageTasks = fromIndex >= toIndex ? new ArrayList<>() : allTasks.subList(fromIndex, toIndex);
+
+        List<FlowTaskDto> flowList = new ArrayList<>();
+        for (Task task : pageTasks) {
+            FlowTaskDto flowTask = buildFlowTaskDto(task);
+            // 标记代办来源
+            FlowTodoAuthorization proxyAuth = findAuthForTask(task);
+            if (proxyAuth != null) {
+                flowTask.setDelegated(true);
+                flowTask.setDelegatedFromName(StringUtils.defaultIfBlank(
+                        proxyAuth.getAuthorizerName(), getUserName(proxyAuth.getAuthorizerId() == null ? null : String.valueOf(proxyAuth.getAuthorizerId()))));
             }
             flowList.add(flowTask);
         }
 
+        page.setTotal(total);
         page.setRecords(flowList);
         return AjaxResult.success(page);
+    }
+
+    /** 取流程定义KEY */
+    private String resolveProcDefKey(String procDefId) {
+        if (StringUtils.isBlank(procDefId)) {
+            return null;
+        }
+        ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
+                .processDefinitionId(procDefId).singleResult();
+        return pd == null ? null : pd.getKey();
+    }
+
+    /**
+     * 解析流程主题展示值：
+     * - 发起时填写了主题（如「测试v4差旅1222」）→ 原样展示；
+     * - 系统默认名（「流程名 - 若依 - yyyy-MM-dd HH:mm」）→ 回退为流程中文名，
+     *   避免把系统生成的「若依 - 时间」尾缀误当作主题展示。
+     */
+    private String resolveProcessSubject(String instName) {
+        if (StringUtils.isBlank(instName)) {
+            return "";
+        }
+        // 系统默认名格式「流程名 - 若依 - 时间」表示发起时未填写主题，返回空，由前端显示「—」
+        String[] parts = instName.split(" - 若依 - ");
+        if (parts.length == 2 && StringUtils.isNotBlank(parts[0])
+                && parts[1].matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")) {
+            return "";
+        }
+        return instName;
+    }
+
+    /** 组装待办 DTO（原 todoList 的单条组装逻辑） */
+    private FlowTaskDto buildFlowTaskDto(Task task) {
+        FlowTaskDto flowTask = new FlowTaskDto();
+        flowTask.setTaskId(task.getId());
+        flowTask.setTaskDefKey(task.getTaskDefinitionKey());
+        flowTask.setCreateTime(task.getCreateTime());
+        flowTask.setProcDefId(task.getProcessDefinitionId());
+        flowTask.setExecutionId(task.getExecutionId());
+        flowTask.setTaskName(task.getName());
+        // 当前参与者：办理人优先，未签收的候选任务回退到候选用户/候选组
+        flowTask.setAssigneeName(resolveTaskAssigneeName(task));
+        ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
+                .processDefinitionId(task.getProcessDefinitionId()).singleResult();
+        if (pd != null) {
+            flowTask.setDeployId(pd.getDeploymentId());
+            flowTask.setProcDefName(pd.getName());
+            flowTask.setProcDefKey(pd.getKey());
+            flowTask.setProcDefVersion(pd.getVersion());
+        }
+        flowTask.setProcInsId(task.getProcessInstanceId());
+        HistoricProcessInstance historicProcessInstance = historyService.createHistoricProcessInstanceQuery()
+                .processInstanceId(task.getProcessInstanceId()).singleResult();
+        if (historicProcessInstance != null && StringUtils.isNotBlank(historicProcessInstance.getStartUserId())) {
+            SysUser startUser = sysUserService.selectUserById(Long.parseLong(historicProcessInstance.getStartUserId()));
+            if (startUser != null) {
+                flowTask.setStartUserId(startUser.getUserId().toString());
+                flowTask.setStartUserName(startUser.getNickName());
+                flowTask.setStartDeptName(Objects.nonNull(startUser.getDept()) ? startUser.getDept().getDeptName() : "");
+                flowTask.setStartCompanyName(Objects.nonNull(startUser.getDept()) ? resolveCompanyName(startUser.getDept()) : "");
+            }
+            flowTask.setProcInstName(resolveProcessSubject(historicProcessInstance.getName()));
+            flowTask.setApplyTime(historicProcessInstance.getStartTime());
+        }
+        applyStartIdentity(flowTask, task.getProcessInstanceId());
+        flowTask.setTaskCreateTime(task.getCreateTime());
+        if (Objects.nonNull(task.getCreateTime())) {
+            flowTask.setStayText(getDate(System.currentTimeMillis() - task.getCreateTime().getTime()));
+        }
+        return flowTask;
+    }
+
+    /**
+     * 解析任务的当前参与者展示名：
+     * 1) 已签收任务取办理人（assignee）姓名；
+     * 2) 未签收的候选任务回退到候选用户/候选组名称，多个用"、"拼接。
+     */
+    private String resolveTaskAssigneeName(Task task) {
+        if (Objects.isNull(task)) {
+            return "";
+        }
+        if (StringUtils.isNotBlank(task.getAssignee())) {
+            return resolveUserDisplayName(task.getAssignee());
+        }
+        // 候选用户/候选组：任务尚未签收时也能展示可办理的人
+        List<String> names = new ArrayList<>();
+        try {
+            List<IdentityLink> links = taskService.getIdentityLinksForTask(task.getId());
+            if (CollectionUtils.isNotEmpty(links)) {
+                for (IdentityLink link : links) {
+                    if (!"candidate".equals(link.getType())) {
+                        continue;
+                    }
+                    if (StringUtils.isNotBlank(link.getUserId())) {
+                        names.add(resolveUserDisplayName(link.getUserId()));
+                    }
+                    if (StringUtils.isNotBlank(link.getGroupId())) {
+                        names.add(resolveGroupDisplayName(link.getGroupId()));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("解析任务 {} 候选参与者失败", task.getId(), e);
+        }
+        return String.join("、", names);
     }
 
 
@@ -1084,6 +1416,10 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
             flowTask.setProcDefId(histTask.getProcessDefinitionId());
             flowTask.setTaskDefKey(histTask.getTaskDefinitionKey());
             flowTask.setTaskName(histTask.getName());
+            // 当前参与者：已办任务取办理人姓名
+            if (StringUtils.isNotBlank(histTask.getAssignee())) {
+                flowTask.setAssigneeName(resolveUserDisplayName(histTask.getAssignee()));
+            }
 
             // 流程定义信息
             ProcessDefinition pd = repositoryService.createProcessDefinitionQuery()
@@ -1107,7 +1443,7 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                 flowTask.setStayText(getDate(histTask.getDurationInMillis()));
             }
             if (Objects.nonNull(historicProcessInstance)) {
-                flowTask.setProcInstName(historicProcessInstance.getName());
+                flowTask.setProcInstName(resolveProcessSubject(historicProcessInstance.getName()));
                 flowTask.setApplyTime(historicProcessInstance.getStartTime());
                 if (StringUtils.isNotBlank(historicProcessInstance.getStartUserId())) {
                     SysUser startUser = sysUserService.selectUserById(Long.parseLong(historicProcessInstance.getStartUserId()));
@@ -1118,6 +1454,7 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                         flowTask.setStartCompanyName(Objects.nonNull(startUser.getDept()) ? resolveCompanyName(startUser.getDept()) : "");
                     }
                 }
+                applyStartIdentity(flowTask, historicProcessInstance.getId());
             }
             hisTaskList.add(flowTask);
         }
@@ -1141,6 +1478,14 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
     public AjaxResult flowRecord(String procInsId, String deployId) {
         Map<String, Object> map = new HashMap<String, Object>();
         if (StringUtils.isNotBlank(procInsId)) {
+            // 流程发起人：发起节点（如「填写申请」）无 assignee 时用它回填操作人
+            SysUser startUser = null;
+            HistoricProcessInstance recordProcIns = historyService.createHistoricProcessInstanceQuery()
+                    .processInstanceId(procInsId).singleResult();
+            if (Objects.nonNull(recordProcIns) && StringUtils.isNotBlank(recordProcIns.getStartUserId())
+                    && StringUtils.isNumeric(recordProcIns.getStartUserId())) {
+                startUser = sysUserService.selectUserById(Long.valueOf(recordProcIns.getStartUserId()));
+            }
             List<HistoricActivityInstance> list = historyService
                     .createHistoricActivityInstanceQuery()
                     .processInstanceId(procInsId)
@@ -1209,15 +1554,27 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                     // 获取该任务对应的审批意见评论（取最新一条）。加签(type=8)与转办(type=5)不并入历史任务行，
                     // 否则会出现"加签/转办意见配任务办理人/任务结论/任务时间"的错乱，且多条评论会相互覆盖；
                     // 这两类评论改为独立历史记录展示，与真正的审批意见互不干扰。
+                    String recordCommentType = null;
                     if (CollectionUtils.isNotEmpty(allComments)) {
                         for (Comment comment : allComments) {
                             if (histIns.getTaskId().equals(comment.getTaskId())
                                     && !FlowComment.ADDSIGN.getType().equals(comment.getType())
                                     && !FlowComment.ASSIGN.getType().equals(comment.getType())) {
                                 flowTask.setComment(FlowCommentDto.builder().type(comment.getType()).comment(comment.getFullMessage()).build());
+                                recordCommentType = comment.getType();
                                 break;
                             }
                         }
+                    }
+                    // 发起节点（如「填写申请」）由发起人办理，任务无 assignee，
+                    // 但留下了 type=1 的发起意见。此时操作人应显示发起人，而不是候选组的原始 key。
+                    if (StringUtils.isBlank(flowTask.getAssigneeName())
+                            && Objects.nonNull(startUser)
+                            && (FlowComment.NORMAL.getType().equals(recordCommentType)
+                                || FlowComment.RESUBMIT.getType().equals(recordCommentType)
+                                || FlowComment.NOTIFY.getType().equals(recordCommentType))) {
+                        flowTask.setAssigneeName(StringUtils.defaultIfBlank(startUser.getNickName(), startUser.getUserName()));
+                        flowTask.setDeptName(Objects.nonNull(startUser.getDept()) ? startUser.getDept().getDeptName() : "");
                     }
                     hisFlowList.add(flowTask);
                 }
@@ -1314,7 +1671,7 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
             }
             vo.setProcInsId(hisIns.getId());
             // 流程主题即流程实例名称，统一由公共头部展示
-            vo.setProcInstName(hisIns.getName());
+            vo.setProcInstName(resolveProcessSubject(hisIns.getName()));
             vo.setProcDefId(hisIns.getProcessDefinitionId());
             vo.setBusinessKey(hisIns.getBusinessKey());
             vo.setStartTime(hisIns.getStartTime());
@@ -1336,8 +1693,8 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                     vo.setDeployId(pd.getDeploymentId());
                 }
             }
-            // 发起人信息
-            fillStartUser(vo, hisIns.getStartUserId());
+            // 发起人信息（含发起时确认的职位身份）
+            fillStartUser(vo, hisIns.getStartUserId(), hisIns.getId());
             // 状态与当前节点
             if (Objects.nonNull(hisIns.getEndTime())) {
                 boolean terminated = Objects.nonNull(hisIns.getDeleteReason()) && StringUtils.isNotBlank(hisIns.getDeleteReason());
@@ -1386,6 +1743,10 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
      * @param startUserId 发起人用户ID，可能为空（历史数据缺失）
      */
     private void fillStartUser(FlowProcInsInfoVo vo, String startUserId) {
+        fillStartUser(vo, startUserId, null);
+    }
+
+    private void fillStartUser(FlowProcInsInfoVo vo, String startUserId, String procInsId) {
         if (StringUtils.isBlank(startUserId)) {
             return;
         }
@@ -1405,6 +1766,65 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
             }
         } catch (NumberFormatException e) {
             log.warn("流程发起人ID格式非法: {}", startUserId);
+        }
+        applyStartIdentity(vo, procInsId);
+    }
+
+    /** 读取历史流程变量，把发起时确认的职位身份同步回显到发起记录与详情头部 */
+    private Map<String, Object> resolveStartIdentityVars(String procInsId) {
+        Map<String, Object> vars = new HashMap<>();
+        if (StringUtils.isBlank(procInsId)) {
+            return vars;
+        }
+        try {
+            List<HistoricVariableInstance> list = historyService.createHistoricVariableInstanceQuery()
+                    .processInstanceId(procInsId).list();
+            if (CollectionUtils.isNotEmpty(list)) {
+                for (HistoricVariableInstance item : list) {
+                    if (item != null && StringUtils.isNotBlank(item.getVariableName())) {
+                        vars.put(item.getVariableName(), item.getValue());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("读取流程实例 {} 发起身份变量失败：{}", procInsId, e.getMessage());
+        }
+        return vars;
+    }
+
+    private void applyStartIdentity(FlowTaskDto dto, String procInsId) {
+        Map<String, Object> vars = resolveStartIdentityVars(procInsId);
+        Object identity = vars.get(FlowStartVariableProvider.VAR_START_IDENTITY);
+        if (identity == null) {
+            return;
+        }
+        dto.setStartIdentity(String.valueOf(identity));
+        dto.setStartPositionName(Objects.toString(vars.get(FlowStartVariableProvider.VAR_START_POSITION_NAME), ""));
+        Object company = vars.get(FlowStartVariableProvider.VAR_START_COMPANY_NAME);
+        if (company != null) {
+            dto.setStartCompanyName(String.valueOf(company));
+        }
+        Object dept = vars.get(FlowStartVariableProvider.VAR_START_DEPT_NAME);
+        if (dept != null) {
+            dto.setStartDeptName(String.valueOf(dept));
+        }
+    }
+
+    private void applyStartIdentity(FlowProcInsInfoVo vo, String procInsId) {
+        Map<String, Object> vars = resolveStartIdentityVars(procInsId);
+        Object identity = vars.get(FlowStartVariableProvider.VAR_START_IDENTITY);
+        if (identity == null) {
+            return;
+        }
+        vo.setStartIdentity(String.valueOf(identity));
+        vo.setStartPositionName(Objects.toString(vars.get(FlowStartVariableProvider.VAR_START_POSITION_NAME), ""));
+        Object company = vars.get(FlowStartVariableProvider.VAR_START_COMPANY_NAME);
+        if (company != null) {
+            vo.setStartCompanyName(String.valueOf(company));
+        }
+        Object dept = vars.get(FlowStartVariableProvider.VAR_START_DEPT_NAME);
+        if (dept != null) {
+            vo.setStartDeptName(String.valueOf(dept));
         }
     }
 
@@ -1786,11 +2206,15 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
                 if (Objects.nonNull(newFields)) {
                     for (JSONObject newField : newFields) {
                         String key = newField.getString("id");
-                        // 处理图片上传组件回显问题
-                        if ("picture-upload".equals(newField.getString("type"))) {
-                            parameters.put(key, new ArrayList<>());
-                        } else {
-                            parameters.put(key, null);
+                        // 仅在流程变量中不存在该字段时补默认值，避免把发起时已提交的表单值覆盖成 null
+                        // （历史数据中 formJson 常为 NULL，但真实字段值已写入流程变量）
+                        if (!parameters.containsKey(key)) {
+                            // 处理图片上传组件回显问题
+                            if ("picture-upload".equals(newField.getString("type"))) {
+                                parameters.put(key, new ArrayList<>());
+                            } else {
+                                parameters.put(key, null);
+                            }
                         }
                     }
                     oldFields.addAll(newFields);
@@ -2054,7 +2478,11 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
 
         boolean hasInvitees = CollectionUtils.isNotEmpty(flowTaskVo.getCandidateUsers());
         List<String> invited = new ArrayList<>();
+        // 邀请他人加签属于办理权限：仅办理人本人 / 有效代办代理人可邀请，被加签邀请人只能发表意见
+        FlowTodoAuthorization proxyAuth = hasInvitees ? assertCanHandleTask(task, "邀请他人加签") : null;
         if (hasInvitees) {
+            // 代办留痕
+            addProxyTrace(task, proxyAuth, "发起了加签邀请");
             Set<String> existingCandidates = new HashSet<>();
             for (IdentityLink link : taskService.getIdentityLinksForTask(task.getId())) {
                 if ("candidate".equals(link.getType()) && StringUtils.isNotBlank(link.getUserId())) {
@@ -2150,20 +2578,50 @@ public class FlowTaskServiceImpl extends FlowServiceFactory implements IFlowTask
         Map<String, Object> result = new HashMap<>();
         Task task = taskService.createTaskQuery().taskId(taskId).singleResult();
         if (Objects.isNull(task)) {
+            HistoricTaskInstance hisTask = historyService.createHistoricTaskInstanceQuery().taskId(taskId).singleResult();
+            String procInsId = hisTask == null ? null : hisTask.getProcessInstanceId();
+            boolean running = StringUtils.isNotBlank(procInsId)
+                    && runtimeService.createProcessInstanceQuery().processInstanceId(procInsId).count() > 0;
+            HistoricProcessInstance hisIns = StringUtils.isBlank(procInsId) ? null
+                    : historyService.createHistoricProcessInstanceQuery().processInstanceId(procInsId).singleResult();
+            boolean aborted = hisIns != null && FLOW_ABORT_REASON.equals(hisIns.getDeleteReason());
+            boolean notifyNode = hisTask != null && flowNodeService.isNotifyNode(
+                    resolveProcDefKey(hisTask.getProcessDefinitionId()), hisTask.getTaskDefinitionKey());
             result.put("exists", false);
             result.put("available", false);
-            result.put("reason", "任务不存在或已处理");
+            result.put("isNotifyNode", notifyNode);
+            result.put("processRunning", running);
+            result.put("aborted", aborted);
+            result.put("reason", aborted ? FLOW_ABORT_REASON : "任务不存在或已处理");
             return AjaxResult.success(result);
         }
         result.put("exists", true);
+        result.put("processRunning", true);
+        result.put("aborted", false);
         result.put("suspended", task.isSuspended());
         result.put("available", !task.isSuspended());
         result.put("assignee", task.getAssignee());
         result.put("taskName", task.getName());
+        // 是否为发起/填写申请节点（正常发起会自动跳过，停留在该节点说明是被驳回后重新填写）
+        String procDefKey = resolveProcDefKey(task.getProcessDefinitionId());
+        boolean isApplyNode = flowNodeService.isInitiatorNode(procDefKey, task.getTaskDefinitionKey());
+        result.put("isApplyNode", isApplyNode);
+        // 知会节点判定来源：流程节点配置中的「节点类别 = 知会节点」
+        result.put("isNotifyNode", flowNodeService.isNotifyNode(procDefKey, task.getTaskDefinitionKey()));
         String currentUserId = SecurityUtils.getLoginUser().getUser().getUserId().toString();
-        // 只有当前办理人才能审批/驳回/转办；被加签邀请人只能发表意见。
-        // 兼容历史遗留的无办理人候选任务：这类任务允许候选人办理。
-        result.put("canApprove", StringUtils.isBlank(task.getAssignee()) || Objects.equals(task.getAssignee(), currentUserId));
+        // 办理人本人、有效代办授权代理人、无办理人的候选任务均可执行完整审批操作（审批/驳回/退回/转办/加签）。
+        // 被加签邀请人（候选人）只能发表意见，不能办理；代办代理人拥有与审批人一致的权限。
+        FlowTodoAuthorization proxyAuth = findAuthForTask(task);
+        boolean canApprove = StringUtils.isBlank(task.getAssignee())
+                || Objects.equals(task.getAssignee(), currentUserId)
+                || proxyAuth != null;
+        result.put("canApprove", canApprove);
+        // 是否代办办理：前端据此展示「代办」身份提示
+        result.put("isProxy", proxyAuth != null);
+        if (proxyAuth != null) {
+            result.put("proxyFromName", StringUtils.defaultIfBlank(proxyAuth.getAuthorizerName(),
+                    getUserName(proxyAuth.getAuthorizerId() == null ? null : String.valueOf(proxyAuth.getAuthorizerId()))));
+        }
         return AjaxResult.success(result);
     }
 }

@@ -29,6 +29,14 @@ public interface ISysAiModelConfigService
     public SysAiModelConfig selectDefaultConfigForUse();
 
     /**
+     * 获取图片识别用的视觉模型配置（返回的 apiKey 为解密明文）
+     * 与默认对话配置相互独立：视觉配置不占用全局默认标记。
+     *
+     * @return 无可用视觉配置时返回 null
+     */
+    public SysAiModelConfig selectVisionConfigForUse();
+
+    /**
      * 校验配置名称是否唯一
      */
     public boolean checkConfigNameUnique(SysAiModelConfig config);

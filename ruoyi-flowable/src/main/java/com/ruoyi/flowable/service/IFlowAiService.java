@@ -21,6 +21,20 @@ public interface IFlowAiService {
     AiFlowResultVo generate(AiFlowGenerateVo vo);
 
     /**
+     * 从图片中识别文字（使用「图片识别」用途的视觉模型）
+     *
+     * @param imageBytes 图片二进制
+     * @param contentType 图片 MIME 类型，如 image/png
+     * @return 识别出的纯文本；无文字返回空串
+     */
+    String recognizeText(byte[] imageBytes, String contentType);
+
+    /**
+     * 查询图片识别能力状态：是否配置了可用的视觉模型
+     */
+    Map<String, Object> ocrStatus();
+
+    /**
      * 查询 AI 能力状态：是否已配置密钥、当前使用的模型与来源
      */
     Map<String, Object> status();

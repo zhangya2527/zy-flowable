@@ -34,7 +34,7 @@
           type="textarea"
           :rows="3"
           v-model="inner.comment"
-          placeholder="请输入审批意见"
+          :placeholder="commentPlaceholder"
           @input="emitChange"
         />
       </el-form-item>
@@ -74,6 +74,11 @@ export default {
     commentRequired: {
       type: Boolean,
       default: true
+    },
+    // 审批意见输入框占位提示（驳回后重新填写场景可改为选填提示）
+    commentPlaceholder: {
+      type: String,
+      default: '请输入审批意见'
     },
     // 是否展示审批人/审批时间（系统已有信息由父组件传入）
     showMeta: {

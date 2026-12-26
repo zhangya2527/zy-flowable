@@ -29,6 +29,9 @@ public class SysAiModelConfig extends BaseEntity
     /** 平台标识（字典 sys_ai_platform） */
     private String platform;
 
+    /** 用途：chat-对话模型（默认） / vision-图片识别模型 */
+    private String modelType;
+
     /** 接口地址 */
     private String baseUrl;
 
@@ -82,6 +85,16 @@ public class SysAiModelConfig extends BaseEntity
     public void setPlatform(String platform)
     {
         this.platform = platform;
+    }
+
+    public String getModelType()
+    {
+        return modelType;
+    }
+
+    public void setModelType(String modelType)
+    {
+        this.modelType = modelType;
     }
 
     @NotBlank(message = "接口地址不能为空")
@@ -169,6 +182,7 @@ public class SysAiModelConfig extends BaseEntity
                 .append("configId", getConfigId())
                 .append("configName", getConfigName())
                 .append("platform", getPlatform())
+                .append("modelType", getModelType())
                 .append("baseUrl", getBaseUrl())
                 .append("model", getModel())
                 .append("keyMask", getKeyMask())

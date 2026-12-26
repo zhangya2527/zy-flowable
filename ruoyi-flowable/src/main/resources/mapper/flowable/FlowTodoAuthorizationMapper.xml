@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.FlowTodoAuthorizationMapper">
+
+    <resultMap id="FlowTodoAuthorizationResult" type="com.ruoyi.flowable.domain.FlowTodoAuthorization">
+        <id property="authId" column="auth_id"/>
+        <result property="authorizerId" column="authorizer_id"/>
+        <result property="authorizerName" column="authorizer_name"/>
+        <result property="proxyId" column="proxy_id"/>
+        <result property="proxyName" column="proxy_name"/>
+        <result property="procDefKeys" column="proc_def_keys"/>
+        <result property="procDefNames" column="proc_def_names"/>
+        <result property="startTime" column="start_time"/>
+        <result property="endTime" column="end_time"/>
+        <result property="remark" column="remark"/>
+        <result property="enabled" column="enabled"/>
+        <result property="delFlag" column="del_flag"/>
+        <result property="createBy" column="create_by"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateBy" column="update_by"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <sql id="selectColumns">
+        auth_id, authorizer_id, authorizer_name, proxy_id, proxy_name,
+        proc_def_keys, proc_def_names, start_time, end_time, remark,
+        enabled, del_flag, create_by, create_time, update_by, update_time
+    </sql>
+
+    <select id="selectList" parameterType="com.ruoyi.flowable.domain.FlowTodoAuthorization" resultMap="FlowTodoAuthorizationResult">
+        select <include refid="selectColumns"/>
+        from flow_todo_authorization
+        where del_flag = '0'
+        <if test="authorizerId != null">
+            and authorizer_id = #{authorizerId}
+        </if>
+        <if test="proxyId != null">
+            and proxy_id = #{proxyId}
+        </if>
+        <if test="enabled != null and enabled != ''">
+            and enabled = #{enabled}
+        </if>
+        <if test="procDefKeys != null and procDefKeys != ''">
+            and (proc_def_keys like concat('%', #{procDefKeys}, '%')
+                 or proc_def_names like concat('%', #{procDefKeys}, '%'))
+        </if>
+        <if test="params != null and params.beginTime != null and params.beginTime != ''">
+            and end_time &gt;= #{params.beginTime}
+        </if>
+        <if test="params != null and params.endTime != null and params.endTime != ''">
+            and start_time &lt;= #{params.endTime}
+        </if>
+        order by create_time desc, auth_id desc
+    </select>
+
+    <select id="selectById" parameterType="Long" resultMap="FlowTodoAuthorizationResult">
+        select <include refid="selectColumns"/>
+        from flow_todo_authorization
+        where auth_id = #{authId} and del_flag = '0'
+    </select>
+
+    <insert id="insert" parameterType="com.ruoyi.flowable.domain.FlowTodoAuthorization" useGeneratedKeys="true" keyProperty="authId">
+        insert into flow_todo_authorization (
+            authorizer_id, authorizer_name, proxy_id, proxy_name,
+            proc_def_keys, proc_def_names, start_time, end_time, remark,
+            enabled, del_flag, create_by, create_time
+        ) values (
+            #{authorizerId}, #{authorizerName}, #{proxyId}, #{proxyName},
+            #{procDefKeys}, #{procDefNames}, #{startTime}, #{endTime}, #{remark},
+            #{enabled}, '0', #{createBy}, #{createTime}
+        )
+    </insert>
+
+    <update id="update" parameterType="com.ruoyi.flowable.domain.FlowTodoAuthorization">
+        update flow_todo_authorization
+        <set>
+            <if test="authorizerId != null">authorizer_id = #{authorizerId},</if>
+            <if test="authorizerName != null">authorizer_name = #{authorizerName},</if>
+            <if test="proxyId != null">proxy_id = #{proxyId},</if>
+            <if test="proxyName != null">proxy_name = #{proxyName},</if>
+            <if test="procDefKeys != null">proc_def_keys = #{procDefKeys},</if>
+            <if test="procDefNames != null">proc_def_names = #{procDefNames},</if>
+            <if test="startTime != null">start_time = #{startTime},</if>
+            <if test="endTime != null">end_time = #{endTime},</if>
+            <if test="remark != null">remark = #{remark},</if>
+            <if test="enabled != null">enabled = #{enabled},</if>
+            <if test="updateBy != null">update_by = #{updateBy},</if>
+            <if test="updateTime != null">update_time = #{updateTime},</if>
+        </set>
+        where auth_id = #{authId} and del_flag = '0'
+    </update>
+
+    <update id="deleteById">
+        update flow_todo_authorization
+        set del_flag = '2', update_by = #{updateBy}, update_time = now()
+        where auth_id = #{authId} and del_flag = '0'
+    </update>
+
+    <select id="selectEffectiveByProxy" resultMap="FlowTodoAuthorizationResult">
+        select <include refid="selectColumns"/>
+        from flow_todo_authorization
+        where del_flag = '0'
+          and enabled = '1'
+          and proxy_id = #{proxyId}
+          and start_time &lt;= #{now}
+          and end_time &gt;= #{now}
+    </select>
+
+    <select id="selectByProxy" parameterType="Long" resultMap="FlowTodoAuthorizationResult">
+        select <include refid="selectColumns"/>
+        from flow_todo_authorization
+        where del_flag = '0' and enabled = '1' and proxy_id = #{proxyId}
+    </select>
+
+    <select id="countOverlap" resultType="int">
+        select count(1) from flow_todo_authorization
+        where del_flag = '0' and enabled = '1'
+          and authorizer_id = #{authorizerId}
+          and proxy_id = #{proxyId}
+          and start_time &lt;= #{endTime}
+          and end_time &gt;= #{startTime}
+        <if test="excludeAuthId != null">
+            and auth_id != #{excludeAuthId}
+        </if>
+        <if test="procDefKeys != null and procDefKeys.size() > 0">
+            and (
+            <foreach collection="procDefKeys" item="key" separator=" or ">
+                find_in_set(#{key}, proc_def_keys)
+            </foreach>
+            )
+        </if>
+    </select>
+
+</mapper>

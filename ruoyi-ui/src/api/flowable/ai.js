@@ -21,3 +21,27 @@ export function getAiFlowStatus() {
     method: 'get'
   })
 }
+
+/**
+ * 图片文字识别：上传图片，返回识别出的纯文本
+ * @param {File} file 图片文件
+ */
+export function recognizeImageText(file) {
+  const data = new FormData()
+  data.append('file', file)
+  return request({
+    url: '/flowable/ai/ocr',
+    method: 'post',
+    data,
+    // 多模态识别较慢，单独放宽超时；不要手动设置 Content-Type，浏览器会自动带 boundary
+    timeout: 180000
+  }).then(res => res.data || '')
+}
+
+/** 查询图片识别能力状态（是否配置了视觉模型） */
+export function getAiOcrStatus() {
+  return request({
+    url: '/flowable/ai/ocr/status',
+    method: 'get'
+  })
+}

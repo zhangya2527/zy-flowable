@@ -12,7 +12,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import java.util.Map;
 
 
 /**
@@ -45,5 +48,41 @@ public class FlowAiController extends BaseController {
     @GetMapping("/status")
     public AjaxResult status() {
         return AjaxResult.success(flowAiService.status());
+    }
+
+    /**
+     * 图片文字识别：上传图片，返回识别出的纯文本
+     * 使用「图片识别」用途的视觉模型，与生成流程图所用的默认对话配置相互独立
+     */
+    @ApiOperation(value = "图片识别提取文字")
+    @PostMapping("/ocr")
+    public AjaxResult ocr(@RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            return AjaxResult.warn("图片为空");
+        }
+        if (file.getSize() > 8 * 1024 * 1024) {
+            return AjaxResult.warn("图片不能超过 8MB");
+        }
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            return AjaxResult.warn("仅支持图片格式");
+        }
+        try {
+            String text = flowAiService.recognizeText(file.getBytes(), contentType);
+            return AjaxResult.success(text == null ? "" : text);
+        } catch (Exception e) {
+            log.error("图片识别失败, fileName={}", file.getOriginalFilename(), e);
+            String msg = e.getMessage();
+            // 把面向用户的 ServiceException 提示透出，其它异常统一兜底
+            return AjaxResult.error(msg == null || msg.isEmpty() ? "图片识别失败，请稍后重试" : msg);
+        }
+    }
+
+    /** 查询图片识别能力状态，前端用于提示是否配置了视觉模型 */
+    @ApiOperation(value = "图片识别能力状态")
+    @GetMapping("/ocr/status")
+    public AjaxResult ocrStatus() {
+        Map<String, Object> data = flowAiService.ocrStatus();
+        return AjaxResult.success(data);
     }
 }

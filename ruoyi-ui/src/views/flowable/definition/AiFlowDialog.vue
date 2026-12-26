@@ -31,9 +31,33 @@
         </el-alert>
 
         <el-alert type="info" :closable="false" show-icon>
-          <template slot="title">用一段话描述业务流程，AI 会自动生成包含审批节点与判断分支的流程图</template>
-          <div class="ai-tip">建议包含：谁发起 → 经过哪些审批环节 → 判断条件（金额 / 天数 / 类型）→ 各分支分别去哪里</div>
+          <template slot="title">用一段话描述业务流程，AI 会自动生成包含「填写申请」发起节点、审批节点与判断分支的流程图</template>
+          <div class="ai-tip">建议包含：谁发起 → 经过哪些审批环节 → 判断条件（金额 / 天数 / 类型）→ 各分支分别去哪里；审批驳回会自动退回「填写申请」节点由申请人重新提交，无需在描述中设计驳回分支</div>
         </el-alert>
+
+        <!-- 图片识别入口：独立于现有表单与上传流程，仅把识别结果填入下方描述框 -->
+        <div class="ai-ocr-bar">
+          <el-upload
+            ref="ocrUpload"
+            class="ai-ocr-uploader"
+            action="#"
+            :auto-upload="false"
+            :show-file-list="false"
+            :on-change="handleOcrChange"
+            accept=".png,.jpg,.jpeg,.bmp,.webp"
+            :disabled="ocrLoading"
+          >
+            <el-button
+              type="primary"
+              plain
+              size="mini"
+              icon="el-icon-picture-outline"
+              :loading="ocrLoading"
+              :disabled="ocrLoading"
+            >{{ ocrLoading ? '识别中…' : '上传图片识别填入' }}</el-button>
+          </el-upload>
+          <span class="ai-ocr-tip">上传流程说明截图，自动提取文字填入描述框，可继续编辑</span>
+        </div>
 
         <el-input
           class="mt12"
@@ -42,6 +66,7 @@
           v-model="text"
           maxlength="1000"
           show-word-limit
+          :disabled="ocrLoading"
           placeholder="例如：员工提交请假申请，3 天以内由部门主管审批；超过 3 天需部门经理审批后，再由人事备案。审批不通过则退回申请人重新提交。"
         />
 
@@ -107,6 +132,11 @@
         <el-alert v-else type="success" :closable="false" show-icon
                   title="已生成流程图，确认后将自动进入流程设计器"></el-alert>
 
+        <el-alert type="info" :closable="false" show-icon class="mt12">
+          <template slot="title">已内置「填写申请」发起节点，支持驳回到申请者</template>
+          <div class="ai-tip">新发起时自动跳过该节点直达首个审批；审批驳回时退回到「填写申请」，由申请人重新提交且保留原申请单号，驳回后还可中止流程。</div>
+        </el-alert>
+
         <el-descriptions class="mt12" :column="3" size="small" border>
           <el-descriptions-item label="流程名称">{{ result.name }}</el-descriptions-item>
           <el-descriptions-item label="流程标识">{{ result.key }}</el-descriptions-item>
@@ -123,7 +153,7 @@
             <el-table :data="nodes" size="mini" border height="220">
               <el-table-column label="类型" width="76" align="center">
                 <template slot-scope="scope">
-                  <el-tag size="mini" :type="typeTag(scope.row.type)">{{ typeLabel(scope.row.type) }}</el-tag>
+                  <el-tag size="mini" :type="typeTag(scope.row)">{{ typeLabel(scope.row) }}</el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="名称" prop="name" show-overflow-tooltip />
@@ -183,7 +213,7 @@
 </template>
 
 <script>
-import { generateFlowByAi, getAiFlowStatus } from '@/api/flowable/ai'
+import { generateFlowByAi, getAiFlowStatus, recognizeImageText, getAiOcrStatus } from '@/api/flowable/ai'
 
 export default {
   name: 'AiFlowDialog',
@@ -203,6 +233,10 @@ export default {
       loading: false,
       configured: true,
       statusLoaded: false,
+      // 图片识别
+      ocrLoading: false,
+      ocrConfigured: true,
+      ocrAllowCallback: true,
       history: [],
       result: {
         sufficient: false,
@@ -264,6 +298,7 @@ export default {
       if (val) {
         this.resetForm()
         this.loadStatus()
+        this.loadOcrStatus()
       }
     }
   },
@@ -273,6 +308,11 @@ export default {
       this.text = ''
       this.supplement = ''
       this.history = []
+      this.ocrLoading = false
+      this.ocrAllowCallback = true
+      if (this.$refs.ocrUpload) {
+        this.$refs.ocrUpload.clearFiles()
+      }
       this.result = {
         sufficient: false,
         questions: [],
@@ -288,6 +328,9 @@ export default {
     },
     handleClosed() {
       this.loading = false
+      // 弹窗关闭后丢弃迟到的识别回调，避免写入已关闭的界面
+      this.ocrAllowCallback = false
+      this.ocrLoading = false
     },
     loadStatus() {
       getAiFlowStatus().then(res => {
@@ -296,6 +339,67 @@ export default {
       }).catch(() => {
         this.statusLoaded = true
       })
+    },
+    /** 查询图片识别能力状态 */
+    loadOcrStatus() {
+      getAiOcrStatus().then(res => {
+        this.ocrConfigured = !!(res.data && res.data.configured)
+      }).catch(() => {
+        this.ocrConfigured = false
+      })
+    },
+    /** 图片识别：文件校验 → 覆盖确认 → 调用识别 → 填入描述框 */
+    handleOcrChange(file) {
+      const raw = file && file.raw ? file.raw : null
+      // 清空组件文件列表，便于重复选择同一张图片
+      if (this.$refs.ocrUpload) {
+        this.$refs.ocrUpload.clearFiles()
+      }
+      if (!raw) return
+
+      // 1. 格式与大小校验
+      const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/bmp', 'image/webp']
+      if (allowed.indexOf(raw.type) < 0) {
+        this.$modal.msgWarning('仅支持 PNG / JPG / BMP / WebP 图片')
+        return
+      }
+      if (raw.size > 8 * 1024 * 1024) {
+        this.$modal.msgWarning('图片不能超过 8MB，请压缩后重试')
+        return
+      }
+      if (!this.ocrConfigured) {
+        this.$modal.msgWarning('尚未配置图片识别模型，请前往「系统管理 → 大模型配置」新增「图片识别」用途的配置')
+        return
+      }
+
+      // 2. 已有内容时确认覆盖；取消则直接返回，原文保持不变且不发请求
+      const doRecognize = () => {
+        this.ocrAllowCallback = true
+        this.ocrLoading = true
+        recognizeImageText(raw).then(text => {
+          if (!this.ocrAllowCallback) return
+          const value = (text || '').trim()
+          if (!value) {
+            this.$modal.msgWarning('未识别到文字，请更换更清晰的图片，或手动输入需求')
+            return
+          }
+          const limited = value.length > 1000 ? value.slice(0, 1000) : value
+          this.text = limited
+          this.$modal.msgSuccess(value.length > 1000 ? '识别成功，已填入前 1000 字，可继续编辑' : '识别成功，已填入描述，可继续编辑')
+        }).catch(err => {
+          if (!this.ocrAllowCallback) return
+          const msg = err && err.msg ? err.msg : '图片识别失败，请稍后重试或手动输入需求'
+          this.$modal.msgError(msg)
+        }).finally(() => {
+          this.ocrLoading = false
+        })
+      }
+
+      if ((this.text || '').trim()) {
+        this.$modal.confirm('当前描述框已有内容，识别结果将覆盖原文，是否继续？').then(doRecognize).catch(() => {})
+      } else {
+        doRecognize()
+      }
     },
     /** 跳转到独立的密钥配置页面 */
     goConfig() {
@@ -379,13 +483,15 @@ export default {
       this.visible = false
       this.$router.push({ path: '/flowable/definition/model', query: { draft: Date.now() } })
     },
-    typeLabel(type) {
+    typeLabel(node) {
+      if (node.type === 'userTask' && node.assigneeType === 'initiator') return '填写申请'
       const map = { start: '开始', userTask: '审批', exclusiveGateway: '判断', end: '结束' }
-      return map[type] || type
+      return map[node.type] || node.type
     },
-    typeTag(type) {
+    typeTag(node) {
+      if (node.type === 'userTask' && node.assigneeType === 'initiator') return 'success'
       const map = { start: 'success', userTask: '', exclusiveGateway: 'warning', end: 'info' }
-      return map[type] || ''
+      return map[node.type] || ''
     },
     assigneeText(node) {
       if (node.type !== 'userTask') return '-'
@@ -522,6 +628,19 @@ export default {
   font-size: 12px;
   line-height: 18px;
   color: #606266;
+}
+
+.ai-ocr-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ai-ocr-tip {
+  font-size: 12px;
+  color: #909399;
+  line-height: 18px;
 }
 
 .mt12 {

@@ -27,6 +27,11 @@ public interface SysAiModelConfigMapper
     public SysAiModelConfig selectDefaultConfig();
 
     /**
+     * 查询最近更新的一条启用视觉模型（图片识别专用，不依赖全局默认标记）
+     */
+    public SysAiModelConfig selectVisionConfig();
+
+    /**
      * 查询最近更新的一条启用配置，用于兜底默认
      */
     public SysAiModelConfig selectLatestEnabled();

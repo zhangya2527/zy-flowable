@@ -1,28 +1,23 @@
 <template>
   <div class="app-container approval-page">
-    <el-card class="box-card approval-card">
-      <div slot="header" class="approval-card-header">
-        <div class="approval-card-header__left">
-          <span class="approval-card-header__title"><i class="el-icon-document"></i>审批处理</span>
-          <span v-if="taskName" class="approval-card-header__node">任务节点：{{ taskName }}</span>
-        </div>
-        <el-button size="mini" class="approval-card-header__close" icon="el-icon-close" @click="goBack">关闭</el-button>
-      </div>
-      <!-- 通用头部信息：发起公司 / 发起部门 / 发起人 / 发起日期
-           宽度与下方申请单表单区（span=16 offset=4）保持一致 -->
+    <el-card class="box-card approval-card detail-shell">
+      <!-- 通用头部信息：按原型审批头部布局，左侧展示当前流程中文名称 -->
       <el-row>
-        <el-col :span="16" :offset="4">
+        <el-col :span="24">
           <flow-form-header
+            :key="formHeaderKey"
             :proc-ins-id="taskForm.procInsId"
             :deploy-id="taskForm.deployId"
             :start-user="startUser"
             :subject="procInstName"
+            :node-name="taskName || ''"
+            approval-layout
           />
         </el-col>
       </el-row>
       <!-- 审批结果反馈：独立审批窗口中保留提示，不立即关闭 -->
       <el-row v-if="approvalFeedback">
-        <el-col :span="16" :offset="4">
+        <el-col :span="24">
           <el-alert
             class="approval-feedback"
             :title="approvalFeedback"
@@ -32,10 +27,22 @@
           />
         </el-col>
       </el-row>
+      <!-- 中止流程状态反馈：明确告知流程已中止、后续步骤不再执行 -->
+      <el-row v-if="processAborted">
+        <el-col :span="24">
+          <el-alert
+            class="approval-feedback"
+            :title="abortFeedback || '流程已中止，后续步骤不再执行'"
+            type="error"
+            show-icon
+            :closable="false"
+          />
+        </el-col>
+      </el-row>
       <el-tabs tab-position="top" v-model="activeName" @tab-click="handleClick">
-        <!--表单信息-->
-        <el-tab-pane label="表单信息" name="1">
-          <el-col :span="16" :offset="4">
+        <!--审批信息-->
+        <el-tab-pane label="审批信息" name="1">
+          <el-col :span="24">
             <!-- 业务表单区：统一浅色边框容器，仅包表单，不包审批意见/操作/参考区与弹窗 -->
             <div class="form-section">
               <el-alert
@@ -48,8 +55,8 @@
               />
               <v-form-render v-if="hasFormJson" :key="formRenderKey" ref="vFormRef"/>
             </div>
-            <!-- 通用审批意见模块：编辑填写 / 任务已处理时只读展示 -->
-            <div class="approval-block">
+            <!-- 通用审批意见模块：编辑填写 / 任务已处理时只读展示；驳回后填写申请与知会节点不展示 -->
+            <div v-if="!isApplyNode && !isNotifyNode" class="approval-block">
               <div class="approval-block__title">审批意见</div>
               <div class="approval-opinion-wrapper">
                 <approval-opinion
@@ -59,18 +66,35 @@
                 />
               </div>
             </div>
-            <!-- 审批操作入口：审批 / 驳回 / 退回 / 加签 / 转办（仅视觉分级，功能与权限判断不变） -->
+            <!-- 审批操作入口：知会节点仅保留「知会」「打印界面」；驳回后的填写界面仅保留「重新提交」「中止流程」「打印界面」 -->
             <div class="approval-block approval-actions">
               <div class="approval-block__title">审批操作</div>
               <div class="approval-actions__buttons">
-                <el-button type="primary" icon="el-icon-check" :disabled="!taskAvailable || !canApprove" @click="handleComplete">审 批</el-button>
-                <el-button type="danger" plain icon="el-icon-close" :disabled="!taskAvailable || !canApprove" @click="handleReject">驳 回</el-button>
-                <el-button type="warning" plain icon="el-icon-back" :disabled="!taskAvailable || !canApprove" @click="handleReturn">退 回</el-button>
-                <el-button plain icon="el-icon-plus" :disabled="!taskAvailable" @click="handleAddSign">{{ canApprove ? '加 签' : '发表意见' }}</el-button>
-                <el-button plain icon="el-icon-sort" :disabled="!taskAvailable || !canApprove" @click="handleAssign">转 办</el-button>
+                <template v-if="isNotifyNode">
+                  <el-button type="primary" icon="el-icon-message" :disabled="!taskAvailable || !canApprove" :loading="notifying" @click="handleNotify">知 会</el-button>
+                  <el-button plain icon="el-icon-printer" @click="handlePrint">打印界面</el-button>
+                </template>
+                <template v-else>
+                  <el-button type="primary" icon="el-icon-check" :disabled="!taskAvailable || !canApprove" @click="handleComplete">{{ isApplyNode ? '重新提交' : '审 批' }}</el-button>
+                  <el-button v-if="!isApplyNode" type="danger" plain icon="el-icon-close" :disabled="!taskAvailable || !canApprove" @click="handleReject">驳 回</el-button>
+                  <el-button v-if="!isApplyNode" type="warning" plain icon="el-icon-back" :disabled="!taskAvailable || !canApprove" @click="handleReturn">退 回</el-button>
+                  <el-button v-if="!isApplyNode" plain icon="el-icon-plus" :disabled="!taskAvailable" @click="handleAddSign">{{ canApprove ? '加 签' : '发表意见' }}</el-button>
+                  <el-button v-if="!isApplyNode" plain icon="el-icon-sort" :disabled="!taskAvailable || !canApprove" @click="handleAssign">转 办</el-button>
+                  <el-button
+                    v-if="showAbortButton"
+                    type="danger"
+                    plain
+                    icon="el-icon-circle-close"
+                    :loading="aborting"
+                    @click="handleAbortProcess"
+                  >中止流程</el-button>
+                  <el-button plain icon="el-icon-printer" @click="handlePrint">打印界面</el-button>
+                </template>
               </div>
               <div v-if="!taskAvailable" class="approval-actions__tip">当前任务已处理或挂起，操作已禁用</div>
               <div v-else-if="!canApprove" class="approval-actions__tip">您是被邀请人，只能发表意见；流程仍由原办理人处理</div>
+              <div v-else-if="isNotifyNode" class="approval-actions__tip">当前为知会节点，确认「已知会」后流程将继续流转，无需填写审批意见</div>
+              <div v-else-if="isProxy" class="approval-actions__tip approval-actions__tip--proxy">您正在代 {{ proxyFromName || '授权人' }} 办理本任务，拥有与审批人一致的操作权限（审批 / 加签 / 转办 / 驳回 / 退回）</div>
               <div v-else-if="statusTip" class="approval-actions__tip">{{ statusTip }}</div>
             </div>
 
@@ -90,7 +114,7 @@
         <!--流程流转记录-->
         <el-tab-pane label="流转记录" name="2">
           <!--flowRecordList-->
-          <el-col :span="16" :offset="4">
+          <el-col :span="24">
             <div class="block">
               <el-timeline>
                 <el-timeline-item
@@ -140,7 +164,12 @@
         </el-tab-pane>
       </el-tabs>
       <!--审批任务-->
-      <el-dialog :title="completeTitle" :visible.sync="completeOpen" width="60%" append-to-body>
+      <el-dialog :title="completeTitle" :visible.sync="completeOpen" :width="completeDialogWidth" append-to-body>
+        <!-- 驳回后重新提交：补充明确说明，避免无选人控件时出现空白确认框 -->
+        <div v-if="isApplyNode" class="resubmit-confirm">
+          <i class="el-icon-info"></i>
+          <span>确认重新提交本次申请吗？提交后流程将回到部门负责人审批节点，原申请单号保持不变。</span>
+        </div>
         <el-form ref="completeFormRef" :model="taskForm">
           <el-form-item prop="targetKey">
             <flow-user v-if="checkSendUser" :checkType="checkType" @handleUserSelect="handleUserSelect"></flow-user>
@@ -258,7 +287,8 @@ import {
   assignTask,
   addSign,
   addSignList,
-  taskStatus
+  taskStatus,
+  abortProcess
 } from "@/api/flowable/todo";
 import BpmnViewer from '@/components/Process/viewer';
 import ApprovalOpinion from '@/components/flow/ApprovalOpinion';
@@ -329,6 +359,20 @@ export default {
       taskAvailable: true,
       // 当前登录人是否为任务办理人：被加签邀请人只能发表意见，不能审批
       canApprove: true,
+      // 是否为代办授权代理人（代理人拥有与审批人一致的操作权限）
+      isProxy: false,
+      proxyFromName: '',
+      // 是否为发起/填写申请节点（驳回后重新填写）：隐藏审批意见模块，主按钮显示「重新提交」
+      isApplyNode: false,
+      // 是否为流程节点配置中的「知会节点」：审批操作区仅保留「知会」与「打印界面」
+      isNotifyNode: false,
+      notifying: false,
+      // 流程运行/中止状态：中止流程按钮仅在驳回起始节点且流程运行中显示，中止后隐藏
+      processRunning: true,
+      processAborted: false,
+      aborting: false,
+      abortFeedback: '',
+      formHeaderKey: 0,
       // 通用审批意见（编辑/只读共用一份数据）
       approvalOpinion: {
         conclusion: 'approve',
@@ -356,6 +400,14 @@ export default {
     /** 由流程主题链接打开的独立审批窗口 */
     isStandalone() {
       return !!(this.$route.query && this.$route.query.standalone === '1')
+    },
+    /** 中止流程按钮：仅流程被驳回到起始节点且仍在运行时显示；未运行或已中止不显示 */
+    showAbortButton() {
+      return this.isApplyNode && this.taskAvailable && this.processRunning && !this.processAborted;
+    },
+    /** 重新提交确认框无需大尺寸表单区时收窄宽度，其他审批弹窗保持原样 */
+    completeDialogWidth() {
+      return this.isApplyNode && !this.checkSendUser && !this.checkSendRole ? '460px' : '60%';
     }
   },
   created() {
@@ -531,6 +583,16 @@ export default {
       taskStatus(this.taskForm.taskId).then(res => {
         this.taskAvailable = !!(res.data && res.data.available);
         this.canApprove = !!(res.data && res.data.canApprove);
+        this.isProxy = !!(res.data && res.data.isProxy);
+        this.proxyFromName = (res.data && res.data.proxyFromName) || '';
+        this.isApplyNode = !!(res.data && res.data.isApplyNode);
+        this.isNotifyNode = !!(res.data && res.data.isNotifyNode);
+        this.processAborted = !!(res.data && res.data.aborted);
+        this.processRunning = res.data ? (res.data.processRunning !== false) : this.processRunning;
+        if (this.processAborted) {
+          this.abortFeedback = '流程已中止，后续步骤不再执行';
+          this.formHeaderKey += 1;
+        }
         if (!this.taskAvailable || !this.canApprove) {
           this.applyReadonlyOpinion();
         }
@@ -736,10 +798,80 @@ export default {
       this.taskForm.defaultTaskShow = true;
       this.returnTaskList = [];
     },
+    /** 中止流程：先弹出确认框，用户确认后立即终止当前流程；重复点击与服务端重复调用均安全 */
+    handleAbortProcess() {
+      if (this.aborting || this.processAborted || !this.showAbortButton) {
+        return;
+      }
+      this.$modal.confirm('确认中止当前流程吗？中止后流程将立即终止、后续步骤不再执行，且不可恢复。')
+        .then(() => {
+          this.doAbortProcess();
+        })
+        .catch(() => {});
+    },
+    /** 执行中止流程请求（确认后二次校验状态，避免确认期间流程状态变化） */
+    doAbortProcess() {
+      if (this.aborting || this.processAborted || !this.showAbortButton) {
+        return;
+      }
+      this.aborting = true;
+      abortProcess({
+        taskId: this.taskForm.taskId,
+        instanceId: this.taskForm.procInsId,
+        comment: '流程已中止'
+      }).then(res => {
+        this.processAborted = true;
+        this.processRunning = false;
+        this.taskAvailable = false;
+        this.canApprove = false;
+        this.abortFeedback = (res && res.msg) ? (res.msg + '，后续步骤不再执行') : '流程已中止，后续步骤不再执行';
+        this.formHeaderKey += 1;
+        this.getFlowRecordList(this.taskForm.procInsId, this.taskForm.deployId);
+        this.loadTaskStatus();
+      }).catch(() => {
+        // 中止失败后刷新服务端状态，若已被他人中止则按已中止态展示
+        this.loadTaskStatus();
+      }).finally(() => {
+        this.aborting = false;
+      });
+    },
+    /** 知会节点：确认已知会，以独立意见类型写入「已知会」并流转到下一节点 */
+    handleNotify() {
+      if (this.notifying) {
+        return;
+      }
+      if (!this.taskAvailable || !this.canApprove) {
+        this.$modal.msgError(this.canApprove ? "当前任务已处理或挂起，不能知会" : "您是被邀请人，只能发表意见，不能办理知会");
+        return;
+      }
+      this.notifying = true;
+      const payload = Object.assign({}, this.taskForm, { comment: '已知会' });
+      complete(payload).then(res => {
+        this.finishWithFeedback(res.msg || '已知会');
+      }).catch(() => {
+        this.refreshApprovalInfo();
+      }).finally(() => {
+        this.notifying = false;
+      });
+    },
+    /** 打印界面：调用浏览器打印，打印样式会隐藏导航与操作按钮 */
+    handlePrint() {
+      window.print();
+    },
     /** 加载审批任务弹框（审批意见统一由通用模块校验） */
     handleComplete() {
       if (!this.taskAvailable || !this.canApprove) {
         this.$modal.msgError(this.canApprove ? "当前任务已处理或挂起，不能审批" : "您是被邀请人，只能发表意见，不能审批流程");
+        return;
+      }
+      // 驳回后填写申请界面不展示审批意见模块，默认意见「申请人重新提交」，按重新提交流转回审批节点
+      if (this.isApplyNode) {
+        this.approvalOpinion.conclusion = 'approve';
+        this.approvalOpinion.comment = '申请人重新提交';
+        this.taskForm.comment = '申请人重新提交';
+        this.completeOpen = true;
+        this.completeTitle = "重新提交确认";
+        this.submitForm();
         return;
       }
       this.$refs.approvalOpinionRef.validate(valid => {
@@ -756,7 +888,7 @@ export default {
           this.completeTitle = "审批确认（驳回）";
         } else {
           this.completeOpen = true;
-          this.completeTitle = "流程审批";
+          this.completeTitle = this.isApplyNode ? "重新提交确认" : "流程审批";
           this.submitForm();
         }
       });
@@ -779,7 +911,7 @@ export default {
         }
       }
       this.taskForm.comment = this.approvalOpinion.comment;
-      if (!this.taskForm.comment) {
+      if (!this.taskForm.comment && !this.isApplyNode) {
         this.$modal.msgError("请输入审批意见!");
         return;
       }
@@ -787,7 +919,7 @@ export default {
       const request = isReject ? rejectTask : complete;
       request(payload).then(response => {
         this.completeOpen = false;
-        this.finishWithFeedback(response.msg || (isReject ? "驳回成功" : "审批成功"));
+        this.finishWithFeedback(response.msg || (isReject ? "驳回成功" : (this.isApplyNode ? "重新提交成功" : "审批成功")));
       });
     },
     /** 申请流程表单数据提交 */
@@ -869,6 +1001,19 @@ export default {
 
   ::v-deep .el-card__body {
     padding: 24px;
+  }
+}
+
+/* 详情页壳层：去掉外层卡片，页面由公共头部卡片 + Tab + 内容卡片组成（对齐原型） */
+.box-card.detail-shell {
+  max-width: 1200px;
+  margin: 0 auto 24px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+
+  ::v-deep .el-card__body {
+    padding: 0;
   }
 }
 
@@ -984,7 +1129,7 @@ export default {
 
 /* 审批历史参考面板：仅在审批页内套边框容器，组件本体被四个列表预览页共用，不改动 */
 .approval-page ::v-deep .flow-reference-panel {
-  @include section-frame(16px);
+  @include section-frame(24px);
 }
 
 /* 审批历史参考表：表头灰阶、行高 46、状态标签语义色 */
@@ -1105,6 +1250,14 @@ export default {
   color: rgba(0, 0, 0, 0.45);
 }
 
+.approval-actions__tip--proxy {
+  color: #1677ff;
+  background: rgba(22, 119, 255, .06);
+  border: 1px solid rgba(22, 119, 255, .2);
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+
 /* 弹窗统一：标题 16/500、底部按钮右对齐 */
 .approval-page ::v-deep .el-dialog__title {
   font-size: 16px;
@@ -1115,6 +1268,28 @@ export default {
   padding: 24px;
 }
 
+/* 重新提交确认提示：浅蓝信息条，内容简明、与页面主色一致 */
+.resubmit-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: rgba(22, 119, 255, .06);
+  border: 1px solid rgba(22, 119, 255, .2);
+  border-radius: 6px;
+  color: rgba(0, 0, 0, .88);
+  font-size: 14px;
+  line-height: 1.6;
+
+  i {
+    color: #1677ff;
+    font-size: 16px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+}
+
 /* 沿用项目 900px 断点：窄屏下表单区 padding 收敛，不改栅格 */
 @media (max-width: 900px) {
   .form-section {
@@ -1122,4 +1297,42 @@ export default {
   }
 }
 
+</style>
+
+<!-- 打印界面：全局打印样式，隐藏导航、侧栏与操作按钮，完整呈现表单与审批历史 -->
+<style lang="scss">
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .navbar,
+  .sidebar-container,
+  .tags-view-container,
+  .el-dialog__wrapper,
+  .el-loading-mask,
+  .approval-actions__buttons,
+  .approval-actions__tip,
+  .approval-feedback,
+  .approval-page .el-tabs__header {
+    display: none !important;
+  }
+  .app-main,
+  .main-container,
+  .app-wrapper {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .approval-page,
+  .approval-card,
+  .approval-page .el-card {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  .approval-page .el-tabs__content {
+    overflow: visible !important;
+  }
+}
 </style>

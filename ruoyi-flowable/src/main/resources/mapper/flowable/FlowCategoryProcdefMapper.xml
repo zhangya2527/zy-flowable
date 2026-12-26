@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.FlowCategoryProcdefMapper">
+
+    <resultMap type="com.ruoyi.flowable.domain.FlowCategoryProcdef" id="FlowCategoryProcdefResult">
+        <result property="id"          column="id"/>
+        <result property="categoryId"  column="category_id"/>
+        <result property="procDefKey"  column="proc_def_key"/>
+        <result property="sortNum"     column="sort_num"/>
+        <result property="createBy"    column="create_by"/>
+        <result property="createTime"  column="create_time"/>
+    </resultMap>
+
+    <select id="selectByCategoryId" resultMap="FlowCategoryProcdefResult">
+        select id, category_id, proc_def_key, sort_num, create_by, create_time
+        from flow_category_procdef
+        where category_id = #{categoryId}
+        order by sort_num, id
+    </select>
+
+    <select id="countByCategoryAndKey" resultType="int">
+        select count(1) from flow_category_procdef
+        where category_id = #{categoryId} and proc_def_key = #{procDefKey}
+    </select>
+
+    <insert id="insertProcdef" parameterType="com.ruoyi.flowable.domain.FlowCategoryProcdef"
+            useGeneratedKeys="true" keyProperty="id">
+        insert into flow_category_procdef (category_id, proc_def_key, sort_num, create_by, create_time)
+        values (#{categoryId}, #{procDefKey}, #{sortNum}, #{createBy}, #{createTime})
+    </insert>
+
+    <delete id="deleteByCategoryAndKey">
+        delete from flow_category_procdef
+        where category_id = #{categoryId} and proc_def_key = #{procDefKey}
+    </delete>
+
+    <delete id="deleteByCategoryIds">
+        delete from flow_category_procdef
+        where category_id in
+        <foreach item="categoryId" collection="categoryIds" open="(" separator="," close=")">
+            #{categoryId}
+        </foreach>
+    </delete>
+</mapper>

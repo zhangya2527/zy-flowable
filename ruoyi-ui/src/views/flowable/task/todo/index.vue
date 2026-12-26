@@ -85,10 +85,17 @@
           <span v-else style="color:#c0c4cc;">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="当前节点" align="center" prop="taskName" min-width="130">
+      <el-table-column label="当前节点" align="center" prop="taskName" min-width="160">
         <template slot-scope="scope">
           <span v-if="scope.row.taskName">{{ scope.row.taskName }}</span>
           <span v-else style="color:#c0c4cc;">—</span>
+          <el-tooltip
+            v-if="scope.row.delegated"
+            :content="'代办授权：代 ' + (scope.row.delegatedFromName || '授权人') + ' 办理'"
+            placement="top"
+          >
+            <span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:2px;background:#fffbe6;color:#d48806;font-size:12px;line-height:18px;">代办</span>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="滞留" align="center" prop="stayText" width="130">

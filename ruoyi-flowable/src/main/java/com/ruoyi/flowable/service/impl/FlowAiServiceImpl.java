@@ -26,6 +26,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -61,15 +64,19 @@ public class FlowAiServiceImpl implements IFlowAiService {
             "    \"category\": \"leave\",",
             "    \"nodes\": [",
             "      {\"id\":\"start_1\",\"type\":\"start\",\"name\":\"提交申请\",\"assigneeType\":\"none\",\"assigneeValue\":\"\"},",
+            "      {\"id\":\"task_apply\",\"type\":\"userTask\",\"name\":\"填写申请\",\"assigneeType\":\"initiator\",\"assigneeValue\":\"\"},",
             "      {\"id\":\"task_1\",\"type\":\"userTask\",\"name\":\"部门主管审批\",\"assigneeType\":\"role\",\"assigneeValue\":\"manager\"},",
             "      {\"id\":\"gw_1\",\"type\":\"exclusiveGateway\",\"name\":\"请假天数是否大于3天\",\"assigneeType\":\"none\",\"assigneeValue\":\"\"},",
+            "      {\"id\":\"task_2\",\"type\":\"userTask\",\"name\":\"部门经理审批\",\"assigneeType\":\"role\",\"assigneeValue\":\"manager\"},",
             "      {\"id\":\"end_1\",\"type\":\"end\",\"name\":\"流程结束\",\"assigneeType\":\"none\",\"assigneeValue\":\"\"}",
             "    ],",
             "    \"flows\": [",
-            "      {\"from\":\"start_1\",\"to\":\"task_1\",\"name\":\"\",\"condition\":\"\"},",
+            "      {\"from\":\"start_1\",\"to\":\"task_apply\",\"name\":\"\",\"condition\":\"\"},",
+            "      {\"from\":\"task_apply\",\"to\":\"task_1\",\"name\":\"\",\"condition\":\"\"},",
             "      {\"from\":\"task_1\",\"to\":\"gw_1\",\"name\":\"\",\"condition\":\"\"},",
             "      {\"from\":\"gw_1\",\"to\":\"end_1\",\"name\":\"3天以内\",\"condition\":\"\"},",
-            "      {\"from\":\"gw_1\",\"to\":\"task_1\",\"name\":\"大于3天\",\"condition\":\"${days > 3}\"}",
+            "      {\"from\":\"gw_1\",\"to\":\"task_2\",\"name\":\"大于3天\",\"condition\":\"${days > 3}\"},",
+            "      {\"from\":\"task_2\",\"to\":\"end_1\",\"name\":\"\",\"condition\":\"\"}",
             "    ]",
             "  }",
             "}",
@@ -81,9 +88,11 @@ public class FlowAiServiceImpl implements IFlowAiService {
             "4. 节点 id 全局唯一，小写英文加下划线，按类型前缀命名：start_ / task_ / gw_ / end_。",
             "5. 节点 name 用中文动宾短语，不超过 12 个字；flows 的 name 描述分支条件，不超过 10 个字，无分支时留空。",
             "6. 所有节点必须从 start 可达，不允许孤立节点；不要生成并行网关、子流程、定时器、消息、边界事件等复杂元素。",
-            "7. userTask 的 assigneeType 取值：role（按角色，assigneeValue 填角色英文标识，如 manager/hr/finance）、user（指定人员，assigneeValue 填人员标识）、initiator（发起人本人）、none（未提及则留空）。",
+            "7. userTask 的 assigneeType 取值：role（按角色，assigneeValue 填角色英文标识，如 manager/hr/finance）、user（指定人员，assigneeValue 填人员标识）、initiator（发起人本人，仅用于发起者填写节点）、none（未提及则留空）。",
             "8. category 用简短英文标识，候选：leave（请假）、expense（报销）、purchase（采购）、hr（人事）、seal（用印）、travel（出差）、other（其他）。",
             "9. key 以 flow_ 开头，后接 8 位小写字母或数字。",
+            "10. 【驳回到申请者设计，必须遵守】nodes 中必须有且仅有一个发起者填写节点：id 固定为 task_apply、type 为 userTask、name 为「填写申请」、assigneeType 为 initiator、assigneeValue 为空；start 的唯一出边指向 task_apply，task_apply 的唯一出边指向首个审批节点或判断网关，其他所有审批节点都沿主链路排在 task_apply 之后。",
+            "11. 驳回由系统审批组件统一处理：任何审批节点驳回时都会自动退回到 task_apply 填写申请节点，由申请人重新填写提交且保留原单号。因此严禁生成表示「驳回 / 退回 / 不通过 / 拒绝」的连线或条件（如 ${result == 'reject'}），严禁生成指向 start 或 task_apply 的回边，也不要把驳回画成网关的一个分支。",
             "",
             "【何时追问】",
             "如果用户描述缺少「谁发起、经过哪些审批环节、判断条件及其分支去向」等关键信息，导致无法画出可直接运行的完整流程，则：",
@@ -245,6 +254,109 @@ public class FlowAiServiceImpl implements IFlowAiService {
             log.error("调用 DeepSeek 失败", e);
             throw new ServiceException("AI 服务调用异常：" + e.getMessage());
         }
+    }
+
+    /**
+     * 图片文字识别：使用「图片识别」用途的视觉模型，OpenAI 兼容多模态格式
+     * （text + image_url），与流程图生成共用一个大模型配置体系，但配置相互独立。
+     */
+    @Override
+    public String recognizeText(byte[] imageBytes, String contentType) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new ServiceException("图片内容为空");
+        }
+        if (aiModelConfigService == null) {
+            throw new ServiceException("大模型配置服务不可用，请联系管理员");
+        }
+        SysAiModelConfig vision = aiModelConfigService.selectVisionConfigForUse();
+        if (vision == null || StringUtils.isEmpty(vision.getApiKey())) {
+            throw new ServiceException("尚未配置图片识别模型，请前往「系统管理 → 大模型配置」新增一条「图片识别」用途的配置并选用视觉模型");
+        }
+
+        String base64 = Base64.getEncoder().encodeToString(imageBytes);
+        String dataUrl = "data:" + (contentType == null ? "image/png" : contentType) + ";base64," + base64;
+
+        // 提示词：只提取文字、保持原样、禁止臆测；无文字返回标记便于归一为空串
+        String prompt = "请原样提取图片中的所有文字内容，保持原有换行与顺序。"
+                + "只输出文字本身，不要解释、不要总结、不要补充图片中没有的内容。"
+                + "若图片中没有任何可识别的文字，仅输出：[EMPTY]";
+
+        Map<String, Object> textPart = new HashMap<>();
+        textPart.put("type", "text");
+        textPart.put("text", prompt);
+
+        Map<String, Object> imageUrl = new HashMap<>();
+        imageUrl.put("url", dataUrl);
+
+        Map<String, Object> imagePart = new HashMap<>();
+        imagePart.put("type", "image_url");
+        imagePart.put("image_url", imageUrl);
+
+        Map<String, Object> message = new HashMap<>();
+        message.put("role", "user");
+        message.put("content", Arrays.asList(textPart, imagePart));
+
+        JSONObject body = new JSONObject();
+        body.put("model", vision.getModel());
+        body.put("messages", Collections.singletonList(message));
+        body.put("temperature", 0);
+        body.put("max_tokens", 2000);
+
+        String url = trimEnd(vision.getBaseUrl()) + "/chat/completions";
+        int timeout = vision.getTimeout() == null ? 120 : Math.max(30, vision.getTimeout());
+        try {
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(timeout))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + vision.getApiKey().trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() != 200) {
+                log.warn("视觉模型调用失败，状态码：{}，响应：{}", response.statusCode(), response.body());
+                throw new ServiceException("图片识别服务调用失败（HTTP " + response.statusCode() + "），请检查视觉模型配置");
+            }
+            JSONObject json = JSON.parseObject(response.body());
+            JSONArray choices = json == null ? null : json.getJSONArray("choices");
+            if (choices == null || choices.isEmpty()) {
+                throw new ServiceException("图片识别服务未返回有效结果，请重试");
+            }
+            JSONObject first = choices.getJSONObject(0);
+            JSONObject msg = first == null ? null : first.getJSONObject("message");
+            String content = msg == null ? null : msg.getString("content");
+            if (content == null || content.trim().isEmpty()) {
+                return "";
+            }
+            content = content.trim();
+            // 去掉模型偶发输出的代码块包裹
+            if (content.startsWith("```")) {
+                content = content.replaceAll("^```[a-zA-Z]*\\s*", "").replaceAll("```\\s*$", "").trim();
+            }
+            return content.contains("[EMPTY]") ? "" : content;
+        } catch (ServiceException e) {
+            throw e;
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new ServiceException("图片识别服务响应超时，请稍后重试");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ServiceException("图片识别被中断，请重试");
+        } catch (Exception e) {
+            log.error("调用视觉模型识别图片失败", e);
+            throw new ServiceException("图片识别异常：" + e.getMessage());
+        }
+    }
+
+    /** 图片识别能力状态，供前端提示是否配置了视觉模型 */
+    @Override
+    public Map<String, Object> ocrStatus() {
+        Map<String, Object> data = new HashMap<>(8);
+        SysAiModelConfig vision = aiModelConfigService == null ? null : aiModelConfigService.selectVisionConfigForUse();
+        boolean configured = vision != null && !StringUtils.isEmpty(vision.getApiKey());
+        data.put("configured", configured);
+        data.put("model", configured ? vision.getModel() : null);
+        data.put("configName", configured ? vision.getConfigName() : null);
+        return data;
     }
 
     @Override
@@ -460,6 +572,9 @@ public class FlowAiServiceImpl implements IFlowAiService {
             }
         }
 
+        // 强制规范化「填写申请」发起者节点，保证驳回到申请者的链路成立
+        ensureApplyNode(nodes, flows, result);
+
         // 结束节点：没有就补一个，接到所有没有出边的节点上
         boolean hasEnd = nodes.values().stream().anyMatch(node -> "end".equals(node.getType()));
         if (!hasEnd) {
@@ -541,6 +656,149 @@ public class FlowAiServiceImpl implements IFlowAiService {
         result.setNodes(new ArrayList<>(nodes.values()));
         result.setFlows(flows);
         result.setBpmnXml(BpmnXmlBuilder.build(result));
+    }
+
+    /**
+     * 规范化「填写申请」发起者节点，保证每次 AI 生成的流程都支持驳回到申请者：
+     * start -> task_apply(填写申请, 发起人) -> 首个审批/判断节点 -> ... -> end。
+     * 新发起时系统会跳过 task_apply 直达首个审批节点；审批驳回时退回到 task_apply 并保留原单号，
+     * 因此不需要（也不允许）在 BPMN 中额外画驳回的条件回边。
+     */
+    private void ensureApplyNode(Map<String, AiFlowResultVo.Node> nodes, List<AiFlowResultVo.Flow> flows,
+                                 AiFlowResultVo result) {
+        String startId = null;
+        for (AiFlowResultVo.Node node : nodes.values()) {
+            if ("start".equals(node.getType())) {
+                startId = node.getId();
+                break;
+            }
+        }
+        if (startId == null) {
+            return;
+        }
+        final String startKey = startId;
+        // startEvent 不允许有入边
+        flows.removeIf(flow -> startKey.equals(flow.getTo()));
+
+        // 若已有 id=task_apply 但不是用户任务，先腾出该 id
+        AiFlowResultVo.Node occupied = nodes.get("task_apply");
+        if (occupied != null && !"userTask".equals(occupied.getType())) {
+            String oldId = occupied.getId();
+            occupied.setId(uniqueId(nodes, "task_apply_node"));
+            nodes.remove(oldId);
+            nodes.put(occupied.getId(), occupied);
+            renameFlowRef(flows, oldId, occupied.getId());
+        }
+
+        AiFlowResultVo.Node apply = nodes.get("task_apply");
+        if (apply == null) {
+            for (AiFlowResultVo.Node node : nodes.values()) {
+                if ("userTask".equals(node.getType()) && "initiator".equals(node.getAssigneeType())) {
+                    apply = node;
+                    break;
+                }
+            }
+        }
+        if (apply != null && !"task_apply".equals(apply.getId())) {
+            String oldId = apply.getId();
+            nodes.remove(oldId);
+            apply.setId("task_apply");
+            nodes.put("task_apply", apply);
+            renameFlowRef(flows, oldId, "task_apply");
+            result.getWarnings().add("已将发起者填写节点「" + apply.getName() + "」规范为「填写申请」，用于支持驳回到申请者");
+        }
+        if (apply == null) {
+            apply = new AiFlowResultVo.Node();
+            apply.setId("task_apply");
+            apply.setType("userTask");
+            apply.setName("填写申请");
+            apply.setAssigneeType("initiator");
+            apply.setAssigneeValue(null);
+            nodes.put("task_apply", apply);
+            result.getWarnings().add("已自动补充「填写申请」发起节点，审批驳回时将自动退回该节点并保留原单号");
+        } else {
+            apply.setType("userTask");
+            apply.setName("填写申请");
+            apply.setAssigneeType("initiator");
+            apply.setAssigneeValue(null);
+        }
+
+        // 剔除 AI 自行臆造的驳回连线：系统通过 taskReject 直接跳转，BPMN 中不能出现回边
+        flows.removeIf(flow -> ("task_apply".equals(flow.getTo()) && !startKey.equals(flow.getFrom()))
+                || isRejectFlow(flow));
+
+        // 记录首个审批/判断节点：优先取 start 原本指向的节点；若 start 已指向 task_apply，
+        // 则取 task_apply 原本指向的节点，避免重建出 task_apply -> task_apply 的自环
+        List<String> targets = new ArrayList<>();
+        for (AiFlowResultVo.Flow flow : flows) {
+            if (startId.equals(flow.getFrom()) && !"task_apply".equals(flow.getTo())
+                    && !startId.equals(flow.getTo()) && !targets.contains(flow.getTo())) {
+                targets.add(flow.getTo());
+            }
+        }
+        if (targets.isEmpty()) {
+            for (AiFlowResultVo.Flow flow : flows) {
+                if ("task_apply".equals(flow.getFrom()) && !"task_apply".equals(flow.getTo())
+                        && !startId.equals(flow.getTo()) && !targets.contains(flow.getTo())) {
+                    targets.add(flow.getTo());
+                }
+            }
+        }
+        flows.removeIf(flow -> startKey.equals(flow.getFrom()) || "task_apply".equals(flow.getFrom()));
+        if (targets.isEmpty()) {
+            for (AiFlowResultVo.Node node : nodes.values()) {
+                if (!startId.equals(node.getId()) && !"task_apply".equals(node.getId())
+                        && ("userTask".equals(node.getType()) || "exclusiveGateway".equals(node.getType()))) {
+                    targets.add(node.getId());
+                    break;
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            throw new ServiceException("AI 生成的流程缺少审批节点，请补充描述后重试");
+        }
+        AiFlowResultVo.Flow startToApply = new AiFlowResultVo.Flow();
+        startToApply.setFrom(startId);
+        startToApply.setTo("task_apply");
+        flows.add(0, startToApply);
+        for (String target : targets) {
+            AiFlowResultVo.Flow applyToNext = new AiFlowResultVo.Flow();
+            applyToNext.setFrom("task_apply");
+            applyToNext.setTo(target);
+            flows.add(applyToNext);
+        }
+        if (targets.size() > 1) {
+            result.getWarnings().add("「填写申请」节点存在多条出边，请在设计器中确认是否需要合并为单一入口");
+        }
+        // 保持 start -> task_apply -> 其余节点的展示顺序
+        Map<String, AiFlowResultVo.Node> ordered = new LinkedHashMap<>();
+        ordered.put(startId, nodes.get(startId));
+        ordered.put("task_apply", apply);
+        for (AiFlowResultVo.Node node : nodes.values()) {
+            if (!startId.equals(node.getId()) && !"task_apply".equals(node.getId())) {
+                ordered.put(node.getId(), node);
+            }
+        }
+        nodes.clear();
+        nodes.putAll(ordered);
+    }
+
+    private void renameFlowRef(List<AiFlowResultVo.Flow> flows, String oldId, String newId) {
+        for (AiFlowResultVo.Flow flow : flows) {
+            if (oldId.equals(flow.getFrom())) {
+                flow.setFrom(newId);
+            }
+            if (oldId.equals(flow.getTo())) {
+                flow.setTo(newId);
+            }
+        }
+    }
+
+    private boolean isRejectFlow(AiFlowResultVo.Flow flow) {
+        String text = ((flow.getName() == null ? "" : flow.getName()) + " "
+                + (flow.getCondition() == null ? "" : flow.getCondition())).toLowerCase(Locale.ROOT);
+        return text.contains("驳回") || text.contains("退回") || text.contains("不通过") || text.contains("拒绝")
+                || text.contains("reject");
     }
 
     /**

@@ -56,6 +56,13 @@ public class FlowTaskController extends BaseController {
         return flowTaskService.stopProcess(flowTaskVo);
     }
 
+    @ApiOperation(value = "中止流程（驳回到起始节点时）", response = FlowTaskDto.class)
+    @Log(title = "中止流程", businessType = BusinessType.UPDATE)
+    @PostMapping(value = "/abortProcess")
+    public AjaxResult abortProcess(@RequestBody FlowTaskVo flowTaskVo) {
+        return flowTaskService.abortProcess(flowTaskVo);
+    }
+
     @ApiOperation(value = "撤回流程", response = FlowTaskDto.class)
     @Log(title = "撤回流程", businessType = BusinessType.UPDATE)
     @PostMapping(value = "/revokeProcess")

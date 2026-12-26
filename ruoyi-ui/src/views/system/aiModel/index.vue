@@ -20,6 +20,12 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="用途" prop="modelType">
+        <el-select v-model="queryParams.modelType" placeholder="全部用途" clearable style="width: 140px">
+          <el-option label="对话" value="chat" />
+          <el-option label="图片识别" value="vision" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="状态" prop="status">
         <el-select v-model="queryParams.status" placeholder="全部状态" clearable style="width: 140px">
           <el-option label="正常" value="0" />
@@ -37,7 +43,7 @@
       :closable="false"
       show-icon
       class="mb8"
-      title="密钥加密保存、页面仅展示脱敏值；AI 流程图默认使用「默认配置」中启用的那一份，未配置时回落到 application.yml。"
+      title="密钥加密保存、页面仅展示脱敏值；「对话」用途的默认配置供 AI 生成流程图使用，「图片识别」用途的配置供弹窗上传图片识别文字使用，两者互不干扰。"
     />
 
     <el-row :gutter="10" class="mb8">
@@ -82,6 +88,12 @@
       <el-table-column label="平台类型" align="center" prop="platform" width="110">
         <template slot-scope="scope">
           <dict-tag :options="dict.type.sys_ai_platform" :value="scope.row.platform" />
+        </template>
+      </el-table-column>
+      <el-table-column label="用途" align="center" width="100">
+        <template slot-scope="scope">
+          <el-tag v-if="scope.row.modelType === 'vision'" type="warning" size="mini">图片识别</el-tag>
+          <el-tag v-else type="info" size="mini">对话</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="接口地址" align="center" prop="baseUrl" :show-overflow-tooltip="true" min-width="200" />
@@ -166,12 +178,19 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="用途" prop="modelType">
+          <el-radio-group v-model="form.modelType" @change="handleModelTypeChange">
+            <el-radio label="chat">对话（生成流程图）</el-radio>
+            <el-radio label="vision">图片识别（提取文字）</el-radio>
+          </el-radio-group>
+          <div class="form-tip">图片识别需选用支持 image_url 的视觉模型，如 qwen-vl-max、glm-4v-plus、gpt-4o。</div>
+        </el-form-item>
         <el-form-item label="接口地址" prop="baseUrl">
           <el-input v-model="form.baseUrl" placeholder="例如：https://api.deepseek.com/v1" maxlength="255" />
           <div class="form-tip">OpenAI 兼容协议，一般填到 /v1 层级；系统会自动拼接 /chat/completions。</div>
         </el-form-item>
         <el-form-item label="模型名称" prop="model">
-          <el-input v-model="form.model" placeholder="例如：deepseek-chat" maxlength="100" />
+          <el-input v-model="form.model" :placeholder="form.modelType === 'vision' ? '例如：qwen-vl-max' : '例如：deepseek-chat'" maxlength="100" />
         </el-form-item>
         <el-form-item label="API 密钥" prop="apiKey">
           <el-input
@@ -201,9 +220,12 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-form-item label="设为默认" prop="isDefault">
+        <el-form-item v-if="form.modelType !== 'vision'" label="设为默认" prop="isDefault">
           <el-switch v-model="form.isDefault" active-value="Y" inactive-value="N" />
-          <span class="form-tip inline">开启后 AI 流程图使用该配置；全局只会有一条默认配置，新增的第一条启用配置会自动成为默认。</span>
+          <span class="form-tip inline">开启后 AI 生成流程图使用该配置；全局只有一条默认对话配置。</span>
+        </el-form-item>
+        <el-form-item v-else label="默认标记">
+          <span class="form-tip">图片识别配置独立于默认对话配置，无需设为默认；启用后自动用于图片文字识别。</span>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="用途说明、额度提醒等" maxlength="500" show-word-limit />
@@ -231,12 +253,12 @@ import { checkPermi } from "@/utils/permission";
 
 /** 各平台常用地址与模型，选择平台后自动填充，减少手填错误 */
 const PLATFORM_PRESET = {
-  deepseek: { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  qwen: { baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-  moonshot: { baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
-  zhipu: { baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash" },
-  custom: { baseUrl: "", model: "" }
+  deepseek: { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", vision: "" },
+  openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", vision: "gpt-4o" },
+  qwen: { baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", vision: "qwen-vl-max" },
+  moonshot: { baseUrl: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k", vision: "" },
+  zhipu: { baseUrl: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", vision: "glm-4v-plus" },
+  custom: { baseUrl: "", model: "", vision: "" }
 };
 
 export default {
@@ -271,6 +293,7 @@ export default {
         pageSize: 10,
         configName: null,
         platform: null,
+        modelType: null,
         status: null
       },
       // 表单参数
@@ -282,6 +305,7 @@ export default {
           { max: 100, message: "配置名称不能超过100个字符", trigger: "blur" }
         ],
         platform: [{ required: true, message: "请选择平台类型", trigger: "change" }],
+        modelType: [{ required: true, message: "请选择用途", trigger: "change" }],
         baseUrl: [
           { required: true, message: "接口地址不能为空", trigger: "blur" },
           {
@@ -339,6 +363,7 @@ export default {
         configId: null,
         configName: null,
         platform: "deepseek",
+        modelType: "chat",
         baseUrl: PLATFORM_PRESET.deepseek.baseUrl,
         model: PLATFORM_PRESET.deepseek.model,
         apiKey: null,
@@ -380,9 +405,24 @@ export default {
       if (!this.form.baseUrl || allPresetUrls.includes(this.form.baseUrl)) {
         this.form.baseUrl = preset.baseUrl;
       }
-      const allPresetModels = Object.values(PLATFORM_PRESET).map((item) => item.model);
+      const allPresetModels = Object.values(PLATFORM_PRESET).flatMap((item) =>
+        [item.model, item.vision].filter(Boolean)
+      );
       if (!this.form.model || allPresetModels.includes(this.form.model)) {
-        this.form.model = preset.model;
+        this.form.model = (this.form.modelType === "vision" && preset.vision) ? preset.vision : preset.model;
+      }
+    },
+    /** 用途切换：把模型名换成对应用途的推荐值 */
+    handleModelTypeChange(modelType) {
+      const preset = PLATFORM_PRESET[this.form.platform];
+      if (preset) {
+        const recommended = modelType === "vision" ? preset.vision : preset.model;
+        if (recommended) {
+          this.form.model = recommended;
+        }
+      }
+      if (modelType === "vision") {
+        this.form.isDefault = "N";
       }
     },
     /** 提交 */
@@ -392,8 +432,8 @@ export default {
           return;
         }
         const data = Object.assign({}, this.form);
-        // 停用的配置不能作为默认
-        if (data.status === "1") {
+        // 停用或图片识别用途的配置不作为默认
+        if (data.status === "1" || data.modelType === "vision") {
           data.isDefault = "N";
         }
         data.apiKey = data.apiKey ? data.apiKey.trim() : "";

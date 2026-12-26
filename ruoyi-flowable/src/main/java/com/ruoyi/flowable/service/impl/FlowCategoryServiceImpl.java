@@ -19,8 +19,10 @@ import com.ruoyi.common.utils.DateUtils;
 import com.ruoyi.common.utils.SecurityUtils;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.flowable.domain.FlowCategory;
+import com.ruoyi.flowable.domain.FlowCategoryProcdef;
 import com.ruoyi.flowable.domain.dto.FlowProcOptionDto;
 import com.ruoyi.flowable.mapper.FlowCategoryMapper;
+import com.ruoyi.flowable.mapper.FlowCategoryProcdefMapper;
 import com.ruoyi.flowable.service.IFlowCategoryService;
 
 /**
@@ -36,6 +38,10 @@ public class FlowCategoryServiceImpl implements IFlowCategoryService
 
     @Resource
     private FlowCategoryMapper flowCategoryMapper;
+
+    /** 分类与流程定义的多对多关联 */
+    @Resource
+    private FlowCategoryProcdefMapper flowCategoryProcdefMapper;
 
     /** 读取已部署的流程定义，用于分类绑定流程时的校验与下拉选项 */
     @Resource
@@ -120,7 +126,10 @@ public class FlowCategoryServiceImpl implements IFlowCategoryService
         {
             ids.add(child.getCategoryId());
         }
-        return flowCategoryMapper.deleteFlowCategoryByIds(ids.toArray(new Long[0]), SecurityUtils.getUsername());
+        Long[] categoryIds = ids.toArray(new Long[0]);
+        // 分类删除后同步清理其流程绑定关系，避免残留脏数据
+        flowCategoryProcdefMapper.deleteByCategoryIds(categoryIds);
+        return flowCategoryMapper.deleteFlowCategoryByIds(categoryIds, SecurityUtils.getUsername());
     }
 
     @Override
@@ -164,6 +173,99 @@ public class FlowCategoryServiceImpl implements IFlowCategoryService
     @Transactional(rollbackFor = Exception.class)
     public int bindProcDef(Long categoryId, String procDefKey)
     {
+        FlowCategory node = requireLeafCategory(categoryId);
+        String key = StringUtils.trim(procDefKey);
+        if (StringUtils.isEmpty(key))
+        {
+            // 空值表示解绑：清空全部关联并同步主流程字段
+            flowCategoryProcdefMapper.deleteByCategoryIds(new Long[] { categoryId });
+            return flowCategoryMapper.updateProcDefKey(categoryId, null, SecurityUtils.getUsername());
+        }
+        validateProcDef(key);
+        // 单值绑定语义：覆盖原有全部关联
+        flowCategoryProcdefMapper.deleteByCategoryIds(new Long[] { categoryId });
+        insertProcdef(categoryId, key, 1);
+        return flowCategoryMapper.updateProcDefKey(categoryId, key, SecurityUtils.getUsername());
+    }
+
+    @Override
+    public List<FlowProcOptionDto> listCategoryProcDefs(Long categoryId)
+    {
+        if (categoryId == null)
+        {
+            throw new ServiceException("分类ID不能为空");
+        }
+        FlowCategory node = flowCategoryMapper.selectFlowCategoryById(categoryId);
+        if (node == null)
+        {
+            throw new ServiceException("分类不存在或已删除");
+        }
+        List<String> keys = new ArrayList<>();
+        for (FlowCategoryProcdef record : flowCategoryProcdefMapper.selectByCategoryId(categoryId))
+        {
+            keys.add(record.getProcDefKey());
+        }
+        // 兼容历史数据：关联表为空但旧字段有值时按一条处理
+        if (keys.isEmpty() && StringUtils.isNotEmpty(node.getProcDefKey()))
+        {
+            keys.add(node.getProcDefKey());
+        }
+        List<FlowProcOptionDto> result = new ArrayList<>(keys.size());
+        for (String key : keys)
+        {
+            result.add(buildProcOption(key));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int bindCategoryProcDef(Long categoryId, String procDefKey)
+    {
+        FlowCategory node = requireLeafCategory(categoryId);
+        String key = StringUtils.trim(procDefKey);
+        if (StringUtils.isEmpty(key))
+        {
+            throw new ServiceException("流程定义KEY不能为空");
+        }
+        validateProcDef(key);
+        if (flowCategoryProcdefMapper.countByCategoryAndKey(categoryId, key) > 0)
+        {
+            throw new ServiceException("「" + node.getCategoryName() + "」已绑定流程「" + key + "」，无需重复绑定");
+        }
+        int rows = insertProcdef(categoryId, key, nextProcdefSort(categoryId));
+        syncPrimaryProcDefKey(categoryId);
+        return rows;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int unbindCategoryProcDef(Long categoryId, String procDefKey)
+    {
+        FlowCategory node = flowCategoryMapper.selectFlowCategoryById(categoryId);
+        if (node == null)
+        {
+            throw new ServiceException("分类不存在或已删除");
+        }
+        String key = StringUtils.trim(procDefKey);
+        if (StringUtils.isEmpty(key))
+        {
+            throw new ServiceException("流程定义KEY不能为空");
+        }
+        int rows = flowCategoryProcdefMapper.deleteByCategoryAndKey(categoryId, key);
+        if (rows == 0)
+        {
+            throw new ServiceException("「" + node.getCategoryName() + "」未绑定该流程，无法解绑");
+        }
+        syncPrimaryProcDefKey(categoryId);
+        return rows;
+    }
+
+    /**
+     * 校验分类存在且为末级分类（有子分类时不允许绑定流程）
+     */
+    private FlowCategory requireLeafCategory(Long categoryId)
+    {
         if (categoryId == null)
         {
             throw new ServiceException("分类ID不能为空");
@@ -178,16 +280,78 @@ public class FlowCategoryServiceImpl implements IFlowCategoryService
         {
             throw new ServiceException("「" + node.getCategoryName() + "」下还有子分类，只有末级分类可以绑定流程");
         }
-        String key = StringUtils.trim(procDefKey);
-        if (StringUtils.isEmpty(key))
+        return node;
+    }
+
+    /**
+     * 校验流程定义已部署
+     */
+    private void validateProcDef(String procDefKey)
+    {
+        if (repositoryService.createProcessDefinitionQuery().processDefinitionKey(procDefKey).count() == 0)
         {
-            key = null;
+            throw new ServiceException("流程定义「" + procDefKey + "」不存在或尚未部署");
         }
-        else if (repositoryService.createProcessDefinitionQuery().processDefinitionKey(key).count() == 0)
+    }
+
+    private int insertProcdef(Long categoryId, String procDefKey, int sortNum)
+    {
+        FlowCategoryProcdef record = new FlowCategoryProcdef();
+        record.setCategoryId(categoryId);
+        record.setProcDefKey(procDefKey);
+        record.setSortNum(sortNum);
+        record.setCreateBy(SecurityUtils.getUsername());
+        record.setCreateTime(DateUtils.getNowDate());
+        return flowCategoryProcdefMapper.insertProcdef(record);
+    }
+
+    private int nextProcdefSort(Long categoryId)
+    {
+        List<FlowCategoryProcdef> exists = flowCategoryProcdefMapper.selectByCategoryId(categoryId);
+        int max = 0;
+        for (FlowCategoryProcdef record : exists)
         {
-            throw new ServiceException("流程定义「" + key + "」不存在或尚未部署");
+            if (record.getSortNum() != null && record.getSortNum() > max)
+            {
+                max = record.getSortNum();
+            }
         }
-        return flowCategoryMapper.updateProcDefKey(categoryId, key, SecurityUtils.getUsername());
+        return max + 1;
+    }
+
+    /**
+     * 把关联表中的第一条同步为 flow_category.proc_def_key，保证旧逻辑（自定义配置生成）仍可读取主流程
+     */
+    private void syncPrimaryProcDefKey(Long categoryId)
+    {
+        List<FlowCategoryProcdef> records = flowCategoryProcdefMapper.selectByCategoryId(categoryId);
+        String primary = records.isEmpty() ? null : records.get(0).getProcDefKey();
+        flowCategoryMapper.updateProcDefKey(categoryId, primary, SecurityUtils.getUsername());
+    }
+
+    /**
+     * 按KEY组装最新版本流程定义信息；定义已被删除时保留KEY并给出标识
+     */
+    private FlowProcOptionDto buildProcOption(String procDefKey)
+    {
+        FlowProcOptionDto option = new FlowProcOptionDto();
+        option.setProcDefKey(procDefKey);
+        ProcessDefinition definition = repositoryService.createProcessDefinitionQuery()
+                .processDefinitionKey(procDefKey)
+                .latestVersion()
+                .singleResult();
+        if (definition == null)
+        {
+            option.setProcDefName(procDefKey);
+            option.setSuspensionState(0);
+            return option;
+        }
+        option.setProcDefId(definition.getId());
+        option.setProcDefName(definition.getName());
+        option.setVersion(definition.getVersion());
+        option.setCategory(definition.getCategory());
+        option.setSuspensionState(definition.isSuspended() ? 2 : 1);
+        return option;
     }
 
     @Override

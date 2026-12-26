@@ -1,68 +1,131 @@
 <template>
-  <!-- 流程单据通用头部：发起公司 / 发起部门 / 发起人 / 发起日期 -->
-  <div v-loading="loading" class="flow-form-header" :class="{ 'is-compact': compact }">
-    <div class="ffh__main">
-      <div class="ffh__badge">
-        <i :class="icon"></i>
+  <!-- 流程单据通用头部：详情页按原型布局；发起页沿用原流程主题输入布局 -->
+  <div v-loading="loading" class="flow-form-header" :class="{ 'is-compact': compact, 'is-approval': approvalLayout }">
+    <template v-if="approvalLayout">
+      <div class="ffh__approval-top">
+        <div class="ffh__brand" :title="processNameText">
+          <span class="ffh__brand-mark">流</span>
+          <span class="ffh__brand-name">{{ processNameText }}</span>
+        </div>
+        <div class="ffh__applicant">
+          <div class="ffh__applicant-row">
+            <span class="ffh__applicant-k">申请公司：</span>
+            <span class="ffh__applicant-v" :title="companyText">{{ companyText }}</span>
+          </div>
+          <div class="ffh__applicant-row">
+            <span class="ffh__applicant-k">申请流水号：</span>
+            <span class="ffh__applicant-v">{{ procInsNo }}</span>
+          </div>
+          <div class="ffh__applicant-row">
+            <span class="ffh__applicant-k">申请人：</span>
+            <span class="ffh__applicant-v" :title="applicantText">{{ applicantText }}</span>
+          </div>
+          <div class="ffh__applicant-row">
+            <span class="ffh__applicant-k">申请时间：</span>
+            <span class="ffh__applicant-v">{{ dateOnlyText }}</span>
+          </div>
+          <div class="ffh__applicant-row">
+            <span class="ffh__applicant-k">申请部门：</span>
+            <span class="ffh__applicant-v" :title="deptText">{{ deptText }}</span>
+          </div>
+        </div>
       </div>
-      <div class="ffh__title-box">
-        <div class="ffh__title">
-          {{ title || info.procDefName || '流程单据' }}
+      <div class="ffh__subject-line">
+        <span class="ffh__subject-k">主题：</span>
+        <!-- 发起页沿用同一头部布局，但主题为可编辑输入；详情页保持只读文本 -->
+        <el-input
+          v-if="editableSubject"
+          :value="subject"
+          size="small"
+          maxlength="100"
+          show-word-limit
+          class="ffh__subject-input"
+          placeholder="请输入本次申请主题，便于在列表中区分每次申请"
+          @input="$emit('update:subject', $event)"
+        />
+        <span v-else class="ffh__subject-v" :title="subjectText">{{ subjectText || '—' }}</span>
+        <span v-if="nodeText || statusText" class="ffh__subject-meta">
+          <span v-if="nodeText" class="ffh__node-tag">当前节点：{{ nodeText }}</span>
           <span
             v-if="statusText"
             class="status-tag"
             :class="'status-tag--' + statusKey"
           >{{ statusText }}</span>
-        </div>
-        <div class="ffh__meta">
-          <span class="ffh__no">单号：{{ info.procInsId || '提交后生成' }}</span>
-          <span v-if="info.version" class="ffh__ver">版本：v{{ info.version }}</span>
-          <span v-if="info.currentTaskNames" class="ffh__node">当前节点：{{ info.currentTaskNames }}</span>
-        </div>
+        </span>
       </div>
-    </div>
+      <div v-if="loadError" class="ffh__error" :title="loadError">
+        <i class="el-icon-warning-outline"></i>
+      </div>
+    </template>
 
-    <div class="ffh__fields">
-      <div class="ffh__field">
-        <span class="ffh__label">发起公司</span>
-        <span class="ffh__value" :title="companyText">{{ companyText }}</span>
+    <template v-else>
+      <div class="ffh__main">
+        <div class="ffh__badge">
+          <i :class="icon"></i>
+        </div>
+        <div class="ffh__title-box">
+          <div class="ffh__title">
+            {{ title || info.procDefName || '流程单据' }}
+            <span
+              v-if="statusText"
+              class="status-tag"
+              :class="'status-tag--' + statusKey"
+            >{{ statusText }}</span>
+          </div>
+          <div class="ffh__meta">
+            <span class="ffh__no">单号：{{ info.procInsId || '提交后生成' }}</span>
+            <span v-if="info.version" class="ffh__ver">版本：v{{ info.version }}</span>
+            <span v-if="info.currentTaskNames" class="ffh__node">当前节点：{{ info.currentTaskNames }}</span>
+          </div>
+        </div>
       </div>
-      <div v-if="showDept" class="ffh__field">
-        <span class="ffh__label">发起部门</span>
-        <span class="ffh__value" :title="deptText">{{ deptText }}</span>
+
+      <div class="ffh__fields">
+        <div class="ffh__field">
+          <span class="ffh__label">发起公司</span>
+          <span class="ffh__value" :title="companyText">{{ companyText }}</span>
+        </div>
+        <div v-if="showDept" class="ffh__field">
+          <span class="ffh__label">发起部门</span>
+          <span class="ffh__value" :title="deptText">{{ deptText }}</span>
+        </div>
+        <div v-if="identityText" class="ffh__field ffh__field--identity">
+          <span class="ffh__label">发起身份</span>
+          <span class="ffh__value" :title="identityText">{{ identityText }}</span>
+        </div>
+        <div class="ffh__field">
+          <span class="ffh__label">发起人</span>
+          <span class="ffh__value" :title="userText">{{ userText }}</span>
+        </div>
+        <div class="ffh__field">
+          <span class="ffh__label">发起日期</span>
+          <span class="ffh__value" :title="dateText">{{ dateText }}</span>
+        </div>
+        <!-- 流程主题统一在公共头部维护：详情页只读展示，发起页使用下方输入框 -->
+        <div v-if="!editableSubject && subjectText" class="ffh__field ffh__field--subject">
+          <span class="ffh__label">流程主题</span>
+          <span class="ffh__value" :title="subjectText">{{ subjectText }}</span>
+        </div>
       </div>
-      <div class="ffh__field">
-        <span class="ffh__label">发起人</span>
-        <span class="ffh__value" :title="userText">{{ userText }}</span>
-      </div>
-      <div class="ffh__field">
-        <span class="ffh__label">发起日期</span>
-        <span class="ffh__value" :title="dateText">{{ dateText }}</span>
-      </div>
-      <!-- 流程主题统一在公共头部维护：详情页只读展示，发起页使用下方输入框 -->
-      <div v-if="!editableSubject && subjectText" class="ffh__field ffh__field--subject">
+
+      <!-- 发起页专属：流程主题输入，作为流程实例名称保存 -->
+      <div v-if="editableSubject" class="ffh__subject-row">
         <span class="ffh__label">流程主题</span>
-        <span class="ffh__value" :title="subjectText">{{ subjectText }}</span>
+        <el-input
+          :value="subject"
+          size="small"
+          maxlength="100"
+          show-word-limit
+          class="ffh__subject-input"
+          placeholder="请输入本次申请主题，便于在列表中区分每次申请"
+          @input="$emit('update:subject', $event)"
+        />
       </div>
-    </div>
 
-    <!-- 发起页专属：流程主题输入，作为流程实例名称保存 -->
-    <div v-if="editableSubject" class="ffh__subject-row">
-      <span class="ffh__label">流程主题</span>
-      <el-input
-        :value="subject"
-        size="small"
-        maxlength="100"
-        show-word-limit
-        class="ffh__subject-input"
-        placeholder="请输入本次申请主题，便于在列表中区分每次申请"
-        @input="$emit('update:subject', $event)"
-      />
-    </div>
-
-    <div v-if="loadError" class="ffh__error" :title="loadError">
-      <i class="el-icon-warning-outline"></i>
-    </div>
+      <div v-if="loadError" class="ffh__error" :title="loadError">
+        <i class="el-icon-warning-outline"></i>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -116,6 +179,16 @@ export default {
     editableSubject: {
       type: Boolean,
       default: false
+    },
+    // 详情页采用原型审批头部布局；发起页 false，保持原布局
+    approvalLayout: {
+      type: Boolean,
+      default: false
+    },
+    // 当前任务节点名称（审批页传入，用于头部右侧展示）
+    nodeName: {
+      type: String,
+      default: ''
     }
   },
   data() {
@@ -126,11 +199,18 @@ export default {
     };
   },
   computed: {
+    /** 审批头部品牌位：展示当前流程中文名称（接口未返回时回退到 title 兜底） */
+    processNameText() {
+      return this.title || this.info.procDefName || '';
+    },
     companyText() {
       return this.info.startCompanyName || '—';
     },
     deptText() {
       return this.info.startDeptName || '—';
+    },
+    identityText() {
+      return this.info.startIdentity || '';
     },
     userText() {
       const name = this.info.startUserName || this.startUser || '';
@@ -142,6 +222,27 @@ export default {
     },
     dateText() {
       return this.info.startTime ? parseTime(this.info.startTime, '{y}-{m}-{d} {h}:{i}') : '—';
+    },
+    /** 审批头部：申请时间只展示日期，与原型一致 */
+    dateOnlyText() {
+      return this.info.startTime ? parseTime(this.info.startTime, '{y}-{m}-{d}') : '—';
+    },
+    /** 审批头部：申请人展示「姓名(账号)」 */
+    applicantText() {
+      const name = this.info.startUserName || this.startUser || '';
+      if (!name) {
+        return '—';
+      }
+      const account = this.info.startUserAccount;
+      return account && account !== name ? `${name}(${account})` : name;
+    },
+    /** 审批头部：申请流水号优先取流程实例信息，接口未返回时用路由传入值兜底 */
+    procInsNo() {
+      return this.info.procInsId || this.procInsId || '—';
+    },
+    /** 当前节点：审批页显式传入优先，其次取流程实例信息 */
+    nodeText() {
+      return this.nodeName || this.info.currentTaskNames || '';
     },
     /** 流程主题：详情/审批页从流程实例信息读取，发起页由 subject prop 提供可编辑值 */
     subjectText() {
@@ -155,6 +256,8 @@ export default {
     statusKey() {
       switch (this.info.status) {
         case 'running':
+          return 'warning';
+        case 'draft':
           return 'warning';
         case 'completed':
           return 'success';
@@ -383,6 +486,133 @@ export default {
   cursor: help;
 }
 
+/* 详情页审批头部：品牌 / 返回 / 申请信息 + 独立主题行（对齐原型布局） */
+.flow-form-header.is-approval {
+  display: block;
+  padding: 16px 24px;
+
+  &::before {
+    display: none;
+  }
+}
+
+.ffh__approval-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.ffh__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: rgba(0, 0, 0, 0.88);
+  white-space: nowrap;
+}
+
+.ffh__brand-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ffh__brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 4px;
+  background: #1677ff;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ffh__applicant {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 260px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ffh__applicant-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ffh__applicant-k {
+  color: #1677ff;
+  text-align: right;
+}
+
+.ffh__applicant-v {
+  color: rgba(0, 0, 0, 0.88);
+  word-break: break-all;
+}
+
+.ffh__subject-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ffh__subject-k {
+  flex: none;
+  color: #1677ff;
+  font-weight: 600;
+}
+
+.ffh__subject-v {
+  min-width: 0;
+  color: rgba(0, 0, 0, 0.88);
+  word-break: break-all;
+}
+
+/* 审批头部内的可编辑主题：发起页沿用同一布局，输入框与行内文字对齐 */
+.is-approval .ffh__subject-input {
+  width: 420px;
+  max-width: 100%;
+}
+
+.ffh__subject-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
+.ffh__node-tag {
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: #e6f4ff;
+  color: #0958d9;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.is-approval .status-tag {
+  margin-left: 0;
+}
+
 /* 紧凑模式：弹窗、窄容器 */
 .is-compact {
   padding: 12px 16px;
@@ -421,6 +651,23 @@ export default {
   }
 
   .ffh__fields {
+    width: 100%;
+  }
+
+  .ffh__approval-top {
+    flex-wrap: wrap;
+  }
+
+  .ffh__applicant {
+    width: 100%;
+  }
+
+  .ffh__subject-line {
+    flex-wrap: wrap;
+  }
+
+  .ffh__subject-meta {
+    margin-left: 0;
     width: 100%;
   }
 }

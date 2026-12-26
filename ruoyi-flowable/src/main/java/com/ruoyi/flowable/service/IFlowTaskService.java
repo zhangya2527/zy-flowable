@@ -125,6 +125,11 @@ public interface IFlowTaskService {
     AjaxResult stopProcess(FlowTaskVo flowTaskVo);
 
     /**
+     * 中止流程：仅在流程被驳回到起始节点时允许，立即终止运行实例并停止后续步骤；重复调用幂等
+     */
+    AjaxResult abortProcess(FlowTaskVo flowTaskVo);
+
+    /**
      * 撤回流程
      * @param flowTaskVo
      * @return

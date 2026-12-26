@@ -16,7 +16,16 @@
 
     <!-- 审批历史记录参考：只读，不参与表单校验与提交 -->
     <div v-if="showHistory" class="frp__history" :class="{ 'frp__history--flush': !showHead }">
-      <div class="frp__subtitle">审批历史记录</div>
+      <div class="frp__history-head" :class="{ 'frp__history-head--detail': !showHead }">
+        <div class="frp__subtitle" :class="{ 'frp__subtitle--detail': !showHead }">审批历史记录</div>
+        <el-button
+          v-if="!showHead"
+          type="text"
+          size="mini"
+          class="frp__full-link"
+          @click="$emit('view-full')"
+        >查看完整流转记录</el-button>
+      </div>
       <el-table
         :data="historyList"
         size="mini"
@@ -25,10 +34,9 @@
         v-loading="loading"
         empty-text="暂无审批历史记录"
       >
-        <el-table-column label="操作人" min-width="150">
+        <el-table-column label="操作人" min-width="120">
           <template slot-scope="scope">
             <span>{{ scope.row.assigneeName }}</span>
-            <el-tag v-if="scope.row.deptName" size="mini" type="info" class="frp__dept-tag">{{ scope.row.deptName }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作节点" prop="taskName" min-width="130" show-overflow-tooltip />
@@ -158,13 +166,53 @@ export default {
   }
 }
 
-.frp__subtitle {
+.frp__history-head {
   margin-bottom: 8px;
+}
+
+.frp__history-head--detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.frp__subtitle {
   font-size: 12px;
   color: rgba(0, 0, 0, 0.65);
 }
 
-.frp__dept-tag {
-  margin-left: 6px;
+.frp__subtitle--detail {
+  position: relative;
+  padding-left: 11px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: rgba(0, 0, 0, 0.88);
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 5px;
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background: #1677ff;
+  }
+}
+
+.frp__full-link {
+  padding: 0;
+  font-size: 12px;
+  color: #1677ff;
+}
+
+/* 「重新提交」结果标签：沿用页面蓝色主色，与「通过/驳回」区分 */
+::v-deep .el-tag--primary {
+  color: #1677ff;
+  background: rgba(22, 119, 255, .08);
+  border-color: rgba(22, 119, 255, .2);
 }
 </style>

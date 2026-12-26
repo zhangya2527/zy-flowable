@@ -221,6 +221,8 @@
       <el-button @click="close">取 消</el-button>
       <el-button type="primary" :loading="submitting" @click="submit">提交并发起</el-button>
     </div>
+    <!--多重身份时的流程起草身份确认-->
+    <flow-start-identity-dialog ref="startIdentityDialog" />
   </el-dialog>
 </template>
 
@@ -237,6 +239,8 @@ import {
 } from '@/utils/flowParam'
 import FlowPathPreview from './components/FlowPathPreview'
 import FlowNodeAssignee from './components/FlowNodeAssignee'
+import FlowStartIdentityDialog from '@/views/flowable/components/FlowStartIdentityDialog'
+import { confirmFlowStartIdentity, START_IDENTITY_KEY } from '@/utils/flowStartIdentity'
 
 const MAX_SUBJECT_LENGTH = 100
 
@@ -252,7 +256,7 @@ function readViewportWidth () {
 
 export default {
   name: 'StartParamDialog',
-  components: { FlowPathPreview, FlowNodeAssignee },
+  components: { FlowPathPreview, FlowNodeAssignee, FlowStartIdentityDialog },
   props: {
     value: {
       type: Boolean,
@@ -667,22 +671,30 @@ export default {
         this.submitError = payload.errors[0]
         return
       }
-      this.submitting = true
-      return definitionStart(this.procDefId, payload.variables)
-        .then(res => {
-          this.$modal.msgSuccess((res && res.msg) || '流程发起成功')
-          this.$emit('success', res)
-          this.close()
-        })
-        .catch(err => {
-          // 请求拦截器已弹出错误提示，这里只回显到弹窗内，保持可修改重试
-          const message = (err && err.message) || (typeof err === 'string' ? err : '') || '流程发起失败，请稍后重试'
-          this.submitError = message
-          this.$emit('error', err)
-        })
-        .finally(() => {
-          this.submitting = false
-        })
+      return confirmFlowStartIdentity(this.$refs.startIdentityDialog).then(identity => {
+        if (identity && identity.positionId != null) {
+          payload.variables[START_IDENTITY_KEY] = identity.positionId
+        }
+        this.submitting = true
+        return definitionStart(this.procDefId, payload.variables)
+          .then(res => {
+            this.$modal.msgSuccess((res && res.msg) || '流程发起成功')
+            this.$emit('success', res)
+            this.close()
+          })
+          .catch(err => {
+            // 请求拦截器已弹出错误提示，这里只回显到弹窗内，保持可修改重试
+            const message = (err && err.message) || (typeof err === 'string' ? err : '') || '流程发起失败，请稍后重试'
+            this.submitError = message
+            this.$emit('error', err)
+          })
+          .finally(() => {
+            this.submitting = false
+          })
+      }).catch(() => {
+        // 取消身份确认：终止发起，不提交数据
+        this.submitting = false
+      })
     }
   }
 }

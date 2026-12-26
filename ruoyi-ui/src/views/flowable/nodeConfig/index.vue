@@ -50,16 +50,24 @@
               v-else-if="row.kind === 'flow'"
               class="ncp-flow-row"
               :class="{
-                'is-active': row.node.categoryId === activeCategoryId,
+                'is-active': row.node.categoryId === activeCategoryId && (row.node.procDefKey || '') === activeProcDefKey,
                 'is-hidden': !row.node.visible
               }"
               :style="{ paddingLeft: 8 + row.level * 14 + 'px' }"
               @click="selectFlow(row.node)"
             >
+              <i
+                v-if="row.node.procDefKey"
+                class="ncp-caret ncp-flow-caret"
+                :class="isFlowCollapsed(row.flowKey) ? 'el-icon-caret-right' : 'el-icon-caret-bottom'"
+                :title="isFlowCollapsed(row.flowKey) ? '展开流程节点' : '折叠流程节点'"
+                @click.stop="toggleFlowNodes(row.flowKey)"
+              />
+              <i v-else class="ncp-caret ncp-caret--placeholder" />
               <i class="ncp-flow-icon" :class="row.node.procDefKey ? 'el-icon-document' : 'el-icon-document-delete'" />
               <div class="ncp-flow-main">
-                <div class="ncp-flow-name" :title="row.node.categoryName">
-                  {{ row.node.categoryName }}
+                <div class="ncp-flow-name" :title="row.node.flowName || row.node.categoryName">
+                  {{ row.node.flowName || row.node.categoryName }}
                   <span v-if="!row.node.visible" class="ncp-hidden-tag">隐藏</span>
                 </div>
                 <div class="ncp-flow-sub" :title="flowSub(row.node)">{{ flowSub(row.node) }}</div>
@@ -86,9 +94,9 @@
             <div
               v-else
               class="ncp-node-row"
-              :class="{ 'is-active': row.node.nodeKey === activeNodeKey && row.flowId === activeCategoryId }"
+              :class="{ 'is-active': row.node.nodeKey === activeNodeKey && row.flowId === activeCategoryId && (row.procDefKey || '') === activeProcDefKey }"
               :style="{ paddingLeft: 8 + row.level * 14 + 'px' }"
-              @click="selectNode(row.flowId, row.node.nodeKey)"
+              @click="selectNode(row.flowId, row.node.nodeKey, row.procDefKey)"
             >
               <span class="ncp-node-index" :class="'is-' + row.node.nodeCategory">{{ pad(row.node.sort) }}</span>
               <span class="ncp-node-name" :title="row.node.nodeName">{{ row.node.nodeName }}</span>
@@ -162,7 +170,7 @@
                 :key="node.alias"
                 class="ncp-step"
                 :class="{ 'is-active': node.alias === activeNodeKey }"
-                @click="selectNode(currentFlow.categoryId, node.alias)"
+                @click="selectNode(currentFlow.categoryId, node.alias, currentFlow.procDefKey)"
               >
                 <span class="ncp-step-no">{{ pad(node.sort) }}</span>
                 <span class="ncp-step-name">{{ node.name }}</span>
@@ -206,13 +214,24 @@
       </section>
     </div>
 
-    <!-- 绑定流程定义 -->
-    <el-dialog title="绑定流程定义" :visible.sync="bindDialog" width="480px" append-to-body>
+    <!-- 绑定流程定义（与「流程分类配置」共用同一份关联关系） -->
+    <el-dialog title="绑定流程定义" :visible.sync="bindDialog" width="560px" append-to-body>
       <el-form label-width="96px" size="small">
         <el-form-item label="分类">
           <span class="ncp-bind-name">{{ bindCategoryName }}</span>
         </el-form-item>
-        <el-form-item label="流程定义">
+        <el-form-item label="已关联流程">
+          <div v-if="bindFlows.length" class="ncp-bind-list">
+            <div v-for="item in bindFlows" :key="item.procDefKey" class="ncp-bind-item">
+              <span class="ncp-bind-item-name" :title="item.procDefName + ' · ' + item.procDefKey + ' v' + item.version">
+                {{ (item.procDefName || item.procDefKey) + ' · ' + item.procDefKey + (item.version ? ' v' + item.version : '') }}
+              </span>
+              <el-button type="text" size="mini" :loading="binding" @click="handleUnbindFlow(item)">解绑</el-button>
+            </div>
+          </div>
+          <span v-else class="ncp-bind-empty">暂无已关联流程</span>
+        </el-form-item>
+        <el-form-item label="新增绑定">
           <el-select v-model="bindKey" clearable filterable placeholder="请选择已部署的流程定义" class="ncp-bind-select">
             <el-option
               v-for="item in procOptions"
@@ -224,11 +243,11 @@
         </el-form-item>
       </el-form>
       <div class="ncp-bind-tip">
-        保存后，该流程的节点将从所选流程定义读取；清空后保存即为解绑。绑定关系只写入分类表，不影响已有流程数据。
+        此处与「流程分类配置」的已关联流程实时同步；支持一个分类绑定多个流程，节点分别读取各自流程图。
       </div>
       <span slot="footer">
-        <el-button size="small" @click="bindDialog = false">取消</el-button>
-        <el-button size="small" type="primary" :loading="binding" @click="handleBind">保存</el-button>
+        <el-button size="small" @click="bindDialog = false">关闭</el-button>
+        <el-button size="small" type="primary" :loading="binding" @click="handleBind">绑定</el-button>
       </span>
     </el-dialog>
 
@@ -257,7 +276,14 @@
 import FlowConfigForm from './components/FlowConfigForm'
 import NodeConfigForm from './components/NodeConfigForm'
 import { CATEGORY_LABEL, fieldDemoList } from './helper'
-import { listCategory, changeCategoryVisible, listDefinitionOptions, bindCategoryFlow } from '@/api/flowable/category'
+import {
+  listCategory,
+  changeCategoryVisible,
+  listDefinitionOptions,
+  listCategoryProcDefs,
+  bindCategoryProcDef,
+  unbindCategoryProcDef
+} from '@/api/flowable/category'
 import { listDiagramNodes } from '@/api/flowable/node'
 import {
   getCustomConfig,
@@ -278,11 +304,16 @@ export default {
       loadError: '',
       categoryTree: [],
       procOptions: [],
+      // 分类ID -> 分类配置中已关联的流程定义列表（与「流程分类配置」保持一致）
+      categoryProcDefs: {},
       // 流程定义KEY -> 节点列表
       nodesCache: {},
       nodesFailed: {},
       collapsed: {},
+      // 流程行折叠状态：默认全部折叠，不展开流程节点
+      flowCollapsed: {},
       activeCategoryId: null,
+      activeProcDefKey: '',
       activeNodeKey: '',
       customConfig: { config: null, nodes: [] },
       configLoading: false,
@@ -295,6 +326,7 @@ export default {
       bindDialog: false,
       bindCategoryId: null,
       bindCategoryName: '',
+      bindFlows: [],
       bindKey: '',
       binding: false
     }
@@ -325,11 +357,16 @@ export default {
       return map
     },
     flowCount() {
-      return Object.keys(this.leafIndex).length
+      const leaves = Object.keys(this.leafIndex).map(id => this.leafIndex[id].leaf)
+      return leaves.reduce((sum, leaf) => sum + Math.max(1, this.boundFlowsOf(leaf).length), 0)
     },
     activeCustomConfig() {
       const config = this.customConfig && this.customConfig.config
       if (!config || config.categoryId !== this.activeCategoryId) {
+        return {}
+      }
+      // 同一分类绑定多个流程时，避免把上一个流程的自定义配置显示到当前流程
+      if (config.procDefKey && this.activeProcDefKey && config.procDefKey !== this.activeProcDefKey) {
         return {}
       }
       return config
@@ -377,8 +414,24 @@ export default {
       return filter(this.categoryTree)
     },
     // 平铺成待渲染的行：分类 / 流程 / 未绑定 / 节点
+    // 末级分类绑定多个流程时，先展示分类行，再逐个展示已关联流程及其节点
     rows() {
       const out = []
+      const pushNodes = (item, flowId, procDefKey, level, flowKey) => {
+        if (this.isFlowCollapsed(flowKey)) {
+          return
+        }
+        this.nodesOf(item).forEach(node => {
+          out.push({
+            key: 'n-' + flowId + '-' + (procDefKey || '') + '-' + node.nodeKey,
+            kind: 'node',
+            level: level,
+            node: node,
+            flowId: flowId,
+            procDefKey: procDefKey
+          })
+        })
+      }
       const walk = (list, level) => {
         list.forEach(node => {
           const children = node.children || []
@@ -389,16 +442,29 @@ export default {
             }
             return
           }
-          out.push({ key: 'f-' + node.categoryId, kind: 'flow', level: level, node: node })
-          this.nodesOf(node).forEach(item => {
-            out.push({
-              key: 'n-' + node.categoryId + '-' + item.nodeKey,
-              kind: 'node',
-              level: level + 1,
-              node: item,
-              flowId: node.categoryId
-            })
-          })
+          const flows = this.boundFlowsOf(node)
+          if (flows.length > 1) {
+            out.push({ key: 'c-' + node.categoryId, kind: 'category', level: level, node: node })
+            if (!this.isCollapsed(node)) {
+              flows.forEach(option => {
+                const flowNode = this.flowRowNode(node, option, true)
+                const flowKey = node.categoryId + '::' + option.procDefKey
+                out.push({
+                  key: 'f-' + node.categoryId + '-' + option.procDefKey,
+                  kind: 'flow',
+                  level: level + 1,
+                  node: flowNode,
+                  flowKey: flowKey
+                })
+                pushNodes(flowNode, node.categoryId, option.procDefKey, level + 2, flowKey)
+              })
+            }
+            return
+          }
+          const flowNode = flows.length === 1 ? this.flowRowNode(node, flows[0], false) : node
+          const flowKey = node.categoryId + '::' + (flowNode.procDefKey || '')
+          out.push({ key: 'f-' + node.categoryId, kind: 'flow', level: level, node: flowNode, flowKey: flowKey })
+          pushNodes(flowNode, node.categoryId, flowNode.procDefKey, level + 1, flowKey)
         })
       }
       walk(this.visibleTree, 0)
@@ -410,14 +476,19 @@ export default {
         return null
       }
       const leaf = entry.leaf
-      const option = this.procMap[leaf.procDefKey] || {}
+      const flows = this.boundFlowsOf(leaf)
+      const bound = flows.find(item => item.procDefKey === this.activeProcDefKey) || flows[0] || {}
+      const procDefKey = bound.procDefKey || leaf.procDefKey || ''
+      const option = this.procMap[procDefKey] || bound || {}
       const custom = this.activeCustomConfig || {}
       const flow = {
         leaf: leaf,
         categoryId: leaf.categoryId,
-        name: custom.chineseName || leaf.categoryName,
-        flowKey: leaf.procDefKey || '',
-        procDefKey: leaf.procDefKey || '',
+        name: flows.length > 1
+          ? (bound.procDefName || custom.chineseName || leaf.categoryName)
+          : (custom.chineseName || leaf.categoryName),
+        flowKey: procDefKey,
+        procDefKey: procDefKey,
         path: entry.path,
         version: option.version ? 'v' + option.version : '',
         modelCategory: custom.modelCategory || leaf.classType,
@@ -428,19 +499,23 @@ export default {
         flowChartFile: custom.flowChartFile || '',
         configId: custom.configId || null,
         visible: !!leaf.visible,
-        nodeLoadFailed: !!this.nodesFailed[leaf.procDefKey],
+        nodeLoadFailed: !!this.nodesFailed[procDefKey],
         nodes: []
       }
-      flow.nodes = this.nodesOf(leaf).map(item => ({
+      flow.nodes = this.nodesOf({ procDefKey: procDefKey }).map(item => {
+        const savedCategory = (this.nodeConfigMap[item.nodeKey] || {}).nodeCategory
+        const category = savedCategory || item.nodeCategory
+        return {
         alias: item.nodeKey,
         name: item.nodeName,
         sort: item.sort,
-        category: item.nodeCategory,
-        categoryLabel: item.categoryLabel || CATEGORY_LABEL[item.nodeCategory] || '节点',
+        category: category,
+        categoryLabel: CATEGORY_LABEL[category] || item.categoryLabel || '节点',
         assignable: item.assignable,
         assigneeText: item.assigneeText || '',
         info: this.buildNodeFormInfo(this.nodeConfigMap[item.nodeKey], item, flow)
-      }))
+        }
+      })
       return flow
     },
     currentNode() {
@@ -466,6 +541,30 @@ export default {
     pad(num) {
       return num < 10 ? '0' + num : String(num)
     },
+    /** 分类配置中已关联的流程列表（兼容主流程字段的历史数据） */
+    boundFlowsOf(leaf) {
+      if (!leaf) {
+        return []
+      }
+      const bound = this.categoryProcDefs[leaf.categoryId]
+      if (Array.isArray(bound) && bound.length) {
+        return bound
+      }
+      if (leaf.procDefKey) {
+        const option = this.procMap[leaf.procDefKey] || {}
+        return [Object.assign({ procDefKey: leaf.procDefKey, procDefName: leaf.categoryName }, option)]
+      }
+      return []
+    },
+    /** 构造树中流程行的展示对象，名称同步分类配置里的已关联流程 */
+    flowRowNode(leaf, option, multi) {
+      return Object.assign({}, leaf, {
+        procDefKey: option.procDefKey,
+        flowName: multi ? (option.procDefName || leaf.categoryName) : leaf.categoryName,
+        version: option.version,
+        boundOption: option
+      })
+    },
     nodesOf(node) {
       if (!node || !node.procDefKey) {
         return []
@@ -479,13 +578,13 @@ export default {
       if (!node.procDefKey) {
         return '未绑定流程定义'
       }
-      const option = this.procMap[node.procDefKey] || {}
+      const option = node.boundOption || this.procMap[node.procDefKey] || {}
       return node.procDefKey + (option.version ? ' · v' + option.version : '')
     },
     leafCount(node) {
       const children = node.children || []
       if (!children.length) {
-        return 0
+        return Math.max(1, this.boundFlowsOf(node).length)
       }
       return children.reduce((sum, child) => {
         const grandChildren = child.children || []
@@ -502,22 +601,43 @@ export default {
     toggleCategory(node) {
       this.$set(this.collapsed, node.categoryId, !this.collapsed[node.categoryId])
     },
+    isFlowCollapsed(flowKey) {
+      // 搜索状态下全部展开，方便直接看到命中节点；默认不展开流程节点
+      if ((this.keyword || '').trim()) {
+        return false
+      }
+      return this.flowCollapsed[flowKey] !== false
+    },
+    toggleFlowNodes(flowKey) {
+      this.$set(this.flowCollapsed, flowKey, !this.isFlowCollapsed(flowKey))
+    },
     flowHit(node, kw) {
-      if (node.categoryName.toLowerCase().indexOf(kw) > -1) {
+      if ((node.categoryName || '').toLowerCase().indexOf(kw) > -1) {
         return true
       }
-      return this.nodesOf(node).some(item => (item.nodeName || '').toLowerCase().indexOf(kw) > -1)
+      const flows = this.boundFlowsOf(node)
+      if (flows.some(item => ((item.procDefName || '') + ' ' + (item.procDefKey || '')).toLowerCase().indexOf(kw) > -1)) {
+        return true
+      }
+      return flows.some(item =>
+        (this.nodesCache[item.procDefKey] || []).some(node => (node.nodeName || '').toLowerCase().indexOf(kw) > -1)
+      )
     },
     selectFlow(node) {
+      const procDefKey = node.procDefKey || ''
       // 同一流程下若已选中节点，再次点击流程行应退回流程配置，而不是直接忽略
-      if (this.activeCategoryId === node.categoryId && !this.activeNodeKey) {
+      if (this.activeCategoryId === node.categoryId && this.activeProcDefKey === procDefKey && !this.activeNodeKey) {
         return
       }
       this.activeCategoryId = node.categoryId
+      this.activeProcDefKey = procDefKey
       this.activeNodeKey = ''
     },
-    selectNode(categoryId, nodeKey) {
+    selectNode(categoryId, nodeKey, procDefKey) {
       this.activeCategoryId = categoryId
+      if (procDefKey !== undefined) {
+        this.activeProcDefKey = procDefKey
+      }
       this.activeNodeKey = nodeKey
     },
     toggleVisible(node) {
@@ -534,20 +654,42 @@ export default {
       }
       this.bindCategoryId = leaf.categoryId
       this.bindCategoryName = leaf.categoryName
-      this.bindKey = leaf.procDefKey || ''
+      this.bindFlows = (this.categoryProcDefs[leaf.categoryId] || []).slice()
+      this.bindKey = ''
       this.bindDialog = true
     },
     handleBind() {
+      if (!this.bindKey) {
+        this.$modal.msgWarning('请选择要绑定的流程定义')
+        return
+      }
       this.binding = true
-      bindCategoryFlow({ categoryId: this.bindCategoryId, procDefKey: this.bindKey || null })
+      bindCategoryProcDef(this.bindCategoryId, this.bindKey)
         .then(() => {
-          this.$modal.msgSuccess(this.bindKey ? '已绑定流程定义' : '已解除绑定')
+          this.$modal.msgSuccess('已绑定流程定义')
           this.bindDialog = false
+          this.bindKey = ''
           return this.loadData()
         })
         .finally(() => {
           this.binding = false
         })
+    },
+    handleUnbindFlow(item) {
+      this.$modal.confirm('确认解除「' + (item.procDefName || item.procDefKey) + '」与当前分类的绑定吗？')
+        .then(() => {
+          this.binding = true
+          return unbindCategoryProcDef(this.bindCategoryId, item.procDefKey)
+            .then(() => {
+              this.$modal.msgSuccess('已解除绑定')
+              this.bindFlows = this.bindFlows.filter(row => row.procDefKey !== item.procDefKey)
+              return this.loadData()
+            })
+            .finally(() => {
+              this.binding = false
+            })
+        })
+        .catch(() => {})
     },
     clone(value) {
       return JSON.parse(JSON.stringify(value))
@@ -587,12 +729,14 @@ export default {
         flowName: flow.flowKey,
         tableName: cfg.tableName || '',
         customCode: cfg.customCode || '0',
+        customCodeName: cfg.customCodeName || '',
+        customPageName: cfg.customPageName || '',
         alias: cfg.alias || item.alias || item.nodeKey,
         sort: cfg.sortNum || item.sort,
-        isApplicant: basic.isApplicant || (item.category === 'start' ? '1' : '0'),
+        isApplicant: basic.isApplicant || ((item.nodeCategory || item.category) === 'start' ? '1' : '0'),
         nodeType: basic.nodeType || '',
         allowRepeatSkip: basic.allowRepeatSkip || '1',
-        nodeCategory: cfg.nodeCategory || item.category,
+        nodeCategory: cfg.nodeCategory || item.nodeCategory || item.category,
         allowAuto: basic.allowAuto || '0',
         formPrint: cfg.customPrint || '0',
         pageTitle: cfg.pageTitle || item.name,
@@ -603,16 +747,14 @@ export default {
         deadline: basic.deadline || '',
         hasStartAction: basic.hasStartAction || '0',
         hasDraft: basic.hasDraft || '0',
-        inEfficiency: basic.inEfficiency || (item.category === 'start' || item.category === 'end' ? '0' : '1'),
+        inEfficiency: basic.inEfficiency || ((item.nodeCategory || item.category) === 'start' || (item.nodeCategory || item.category) === 'end' ? '0' : '1'),
         children: this.parseJson(cfg.childrenJson, []),
         approvalConfigs: Array.isArray(approvals) && approvals.length ? approvals : [],
         fields: fields,
         assigneeNames: [],
         assigneeScope: 'role',
         approvalType: 'single',
-        passRate: '100',
-        remindHours: '',
-        remindWay: ['站内信']
+        passRate: '100'
       }
     },
     loadCustomConfig(categoryId) {
@@ -688,7 +830,9 @@ export default {
           tableName: patch ? patch.tableName : (saved.tableName || info.tableName),
           nodeCategory: patch ? patch.nodeCategory : (saved.nodeCategory || info.nodeCategory),
           customCode: patch ? patch.customCode : (saved.customCode || info.customCode || '0'),
+          customCodeName: patch ? (patch.customCodeName || '') : (saved.customCodeName || info.customCodeName || ''),
           customPage: patch ? patch.customPage : (saved.customPage || info.customPage || '0'),
+          customPageName: patch ? (patch.customPageName || '') : (saved.customPageName || info.customPageName || ''),
           customPrint: patch ? patch.formPrint : (saved.customPrint || info.formPrint || '0'),
           pageTitle: patch ? patch.pageTitle : (saved.pageTitle || info.pageTitle),
           description: patch ? patch.description : (saved.description || info.description),
@@ -845,14 +989,27 @@ export default {
         .then(res => {
           this.categoryTree = res[0].data || []
           this.procOptions = res[1].data || []
-          return this.preloadNodes(this.collectLeaves(this.categoryTree))
+          return this.loadCategoryProcDefs(this.collectLeaves(this.categoryTree))
         })
         .then(() => {
           const leaves = this.collectLeaves(this.categoryTree)
-          const exists = leaves.some(item => item.categoryId === this.activeCategoryId)
-          if (!exists) {
-            this.activeCategoryId = leaves.length ? leaves[0].categoryId : null
+          return this.preloadNodes(leaves)
+        })
+        .then(() => {
+          const leaves = this.collectLeaves(this.categoryTree)
+          const activeLeaf = leaves.find(item => item.categoryId === this.activeCategoryId)
+          if (!activeLeaf) {
+            const firstLeaf = leaves.length ? leaves[0] : null
+            const firstFlows = this.boundFlowsOf(firstLeaf)
+            this.activeCategoryId = firstLeaf ? firstLeaf.categoryId : null
+            this.activeProcDefKey = firstFlows.length ? firstFlows[0].procDefKey : ''
             this.activeNodeKey = ''
+          } else {
+            const flows = this.boundFlowsOf(activeLeaf)
+            if (!flows.some(item => item.procDefKey === this.activeProcDefKey)) {
+              this.activeProcDefKey = flows.length ? flows[0].procDefKey : ''
+              this.activeNodeKey = ''
+            }
           }
         })
         .catch(err => {
@@ -862,20 +1019,41 @@ export default {
           this.loading = false
         })
     },
+    /** 同步读取每个末级分类在「流程分类配置」中已关联的流程 */
+    loadCategoryProcDefs(leaves) {
+      const tasks = leaves.map(leaf =>
+        listCategoryProcDefs(leaf.categoryId)
+          .then(res => {
+            this.$set(this.categoryProcDefs, leaf.categoryId, res.data || [])
+          })
+          .catch(() => {
+            this.$set(this.categoryProcDefs, leaf.categoryId, [])
+          })
+      )
+      return Promise.all(tasks)
+    },
     // 只给已绑定且定义可用的流程预加载节点，避免无效请求
     preloadNodes(leaves) {
-      const tasks = leaves
-        .filter(item => item.procDefKey && this.procMap[item.procDefKey])
-        .map(item => {
-          const option = this.procMap[item.procDefKey]
+      const keys = {}
+      leaves.forEach(leaf => {
+        this.boundFlowsOf(leaf).forEach(item => {
+          if (item.procDefKey) {
+            keys[item.procDefKey] = true
+          }
+        })
+      })
+      const tasks = Object.keys(keys)
+        .filter(key => this.procMap[key])
+        .map(key => {
+          const option = this.procMap[key]
           return listDiagramNodes({ procDefId: option.procDefId })
             .then(res => {
-              this.$set(this.nodesCache, item.procDefKey, res.data || [])
-              this.$set(this.nodesFailed, item.procDefKey, false)
+              this.$set(this.nodesCache, key, res.data || [])
+              this.$set(this.nodesFailed, key, false)
             })
             .catch(() => {
-              this.$set(this.nodesCache, item.procDefKey, [])
-              this.$set(this.nodesFailed, item.procDefKey, true)
+              this.$set(this.nodesCache, key, [])
+              this.$set(this.nodesFailed, key, true)
             })
         })
       return Promise.all(tasks)
@@ -952,6 +1130,15 @@ export default {
   margin-right: 2px;
   font-size: 12px;
   color: #909399;
+}
+.ncp-flow-caret {
+  cursor: pointer;
+}
+.ncp-flow-caret:hover {
+  color: #409eff;
+}
+.ncp-caret--placeholder {
+  visibility: hidden;
 }
 .ncp-cat-icon {
   flex: 0 0 auto;
@@ -1117,6 +1304,10 @@ export default {
   color: #67c23a;
   background: #f0f9eb;
 }
+.ncp-node-index.is-notify {
+  color: #1677ff;
+  background: #ecf5ff;
+}
 .ncp-node-name {
   flex: 1;
   min-width: 0;
@@ -1145,6 +1336,9 @@ export default {
 }
 .ncp-node-tag.is-auto {
   color: #67c23a;
+}
+.ncp-node-tag.is-notify {
+  color: #1677ff;
 }
 .ncp-empty {
   padding: 16px 8px;
@@ -1341,6 +1535,39 @@ export default {
   padding: 0 4px;
   font-size: 12px;
   line-height: 18px;
+  color: #909399;
+}
+
+.ncp-bind-list {
+  width: 100%;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+}
+
+.ncp-bind-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.ncp-bind-item + .ncp-bind-item {
+  border-top: 1px solid #f0f1f3;
+}
+
+.ncp-bind-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #303133;
+}
+
+.ncp-bind-empty {
+  font-size: 12px;
   color: #909399;
 }
 

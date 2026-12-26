@@ -1,11 +1,35 @@
 <template>
   <div class="app-container tree-sidebar-manage-wrap">
-    <tree-panel title="组织机构" :tree-data="deptOptions" search-placeholder="请输入部门名称" storage-key="dept-sidebar-width" :defaultExpandAll="true" @node-click="handleNodeClick" @refresh="getDeptTree" ref="deptTreeRef" />
+    <tree-panel
+      title="组织机构"
+      :tree-data="orgTreeOptions"
+      search-placeholder="请输入公司 / 部门 / 职位 / 人员"
+      storage-key="dept-sidebar-width"
+      :defaultExpandAll="false"
+      :default-expanded-keys="defaultExpandedOrgKeys"
+      @node-click="handleNodeClick"
+      @refresh="getOrgTree"
+      ref="deptTreeRef"
+    >
+      <template #node="{ node, data }">
+        <i :class="orgNodeIcon(data)" class="node-icon" />
+        <span class="node-label" :title="node.label">{{ node.label }}</span>
+      </template>
+    </tree-panel>
     <div class="tree-sidebar-content">
       <div class="content-inner">
         <el-form :model="queryParams" ref="queryForm" size="small" :inline="true" v-show="showSearch" label-width="68px">
-          <el-form-item label="用户名称" prop="userName">
-            <el-input v-model="queryParams.userName" placeholder="请输入用户名称" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
+          <el-form-item label="员工工号" prop="userName">
+            <el-input v-model="queryParams.userName" placeholder="请输入员工工号" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
+          </el-form-item>
+          <el-form-item label="员工姓名" prop="nickName">
+            <el-input v-model="queryParams.nickName" placeholder="请输入员工姓名" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
+          </el-form-item>
+          <el-form-item label="英文名称" prop="enName">
+            <el-input v-model="queryParams.enName" placeholder="请输入英文名称" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
+          </el-form-item>
+          <el-form-item label="企业微信id" prop="wecomId">
+            <el-input v-model="queryParams.wecomId" placeholder="请输入企业微信id" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
           </el-form-item>
           <el-form-item label="手机号码" prop="phonenumber">
             <el-input v-model="queryParams.phonenumber" placeholder="请输入手机号码" clearable style="width: 240px" @keyup.enter.native="handleQuery" />
@@ -49,13 +73,20 @@
         <el-table v-loading="loading" :data="userList" @selection-change="handleSelectionChange">
           <el-table-column type="selection" width="50" align="center" />
           <el-table-column label="用户编号" align="center" key="userId" prop="userId" v-if="columns.userId.visible" />
-          <el-table-column label="用户名称" align="center" key="userName" v-if="columns.userName.visible" :show-overflow-tooltip="true">
+          <el-table-column label="员工工号" align="center" key="userName" v-if="columns.userName.visible" :show-overflow-tooltip="true">
             <template slot-scope="scope">
               <a class="link-type" style="cursor:pointer" @click="handleViewData(scope.row)">{{ scope.row.userName }}</a>
             </template>
           </el-table-column>
-          <el-table-column label="用户昵称" align="center" key="nickName" prop="nickName" v-if="columns.nickName.visible" :show-overflow-tooltip="true" />
+          <el-table-column label="员工姓名" align="center" key="nickName" prop="nickName" v-if="columns.nickName.visible" :show-overflow-tooltip="true" />
+          <el-table-column label="英文名称" align="center" key="enName" prop="enName" v-if="columns.enName.visible" :show-overflow-tooltip="true" />
+          <el-table-column label="企业微信id" align="center" key="wecomId" prop="wecomId" v-if="columns.wecomId.visible" :show-overflow-tooltip="true" />
           <el-table-column label="部门" align="center" key="deptName" prop="dept.deptName" v-if="columns.deptName.visible" :show-overflow-tooltip="true" />
+          <el-table-column label="默认职位" align="center" key="defaultPositionName" v-if="columns.defaultPositionName.visible" :show-overflow-tooltip="true">
+            <template slot-scope="scope">
+              <span>{{ defaultPositionName(scope.row) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column label="手机号码" align="center" key="phonenumber" prop="phonenumber" v-if="columns.phonenumber.visible" width="120" />
           <el-table-column label="状态" align="center" key="status" v-if="columns.status.visible">
             <template slot-scope="scope">
@@ -86,36 +117,43 @@
     </div>
 
     <!-- 添加或修改用户配置对话框 -->
-    <el-dialog :title="title" :visible.sync="open" width="600px" append-to-body>
-      <el-form ref="form" :model="form" :rules="rules" label-width="80px">
+    <el-dialog :title="title" :visible.sync="open" width="760px" append-to-body class="user-edit-dialog">
+      <el-form ref="form" :model="form" :rules="rules" label-width="100px">
         <el-row>
           <el-col :span="12">
-            <el-form-item label="用户昵称" prop="nickName">
-              <el-input v-model="form.nickName" placeholder="请输入用户昵称" maxlength="30" />
+            <el-form-item label="员工姓名" prop="nickName">
+              <el-input v-model="form.nickName" placeholder="请输入员工姓名" maxlength="30" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
-            <el-form-item label="归属部门" prop="deptId">
-              <treeselect v-model="form.deptId" :options="enabledDeptOptions" :show-count="true" placeholder="请选择归属部门" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row>
           <el-col :span="12">
             <el-form-item label="手机号码" prop="phonenumber">
               <el-input v-model="form.phonenumber" placeholder="请输入手机号码" maxlength="11" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
-            <el-form-item label="邮箱" prop="email">
-              <el-input v-model="form.email" placeholder="请输入邮箱" maxlength="50" />
+        </el-row>
+        <el-row>
+          <el-col :span="24">
+            <el-form-item label="归属部门" prop="orgNodeId">
+              <treeselect v-model="form.orgNodeId" :options="orgTreeOptions" :show-count="true" placeholder="请选择归属部门" @select="handleOrgNodeSelect" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-row>
           <el-col :span="12">
-            <el-form-item v-if="form.userId == undefined" label="用户名称" prop="userName">
-              <el-input v-model="form.userName" placeholder="请输入用户名称" maxlength="30" />
+            <el-form-item label="邮箱" prop="email">
+              <el-input v-model="form.email" placeholder="请输入邮箱" maxlength="50" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="企业微信id" prop="wecomId">
+              <el-input v-model="form.wecomId" placeholder="请输入企业微信id" maxlength="64" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row>
+          <el-col :span="12">
+            <el-form-item v-if="form.userId == undefined" label="员工工号" prop="userName">
+              <el-input v-model="form.userName" placeholder="请输入员工工号" maxlength="30" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -141,14 +179,33 @@
           </el-col>
         </el-row>
         <el-row>
-          <el-col :span="12">
-            <el-form-item label="岗位">
-              <el-select v-model="form.postIds" multiple placeholder="请选择岗位">
-                <el-option v-for="item in postOptions" :key="item.postId" :label="item.postName" :value="item.postId" :disabled="item.status == 1" ></el-option>
+          <el-col :span="24">
+            <el-form-item label="默认职位" prop="defaultPositionId">
+              <el-select
+                v-model="form.defaultPositionId"
+                filterable
+                clearable
+                popper-class="user-position-select-popper"
+                :filter-method="handlePositionKeyword"
+                :placeholder="userPositionOptions.length ? '请选择默认职位 / 输入关键词检索' : '暂无已配置职位，请先在职位管理中配置人员'"
+              >
+                <el-option
+                  v-for="item in visiblePositionOptions"
+                  :key="item.positionId"
+                  :label="item.positionName"
+                  :value="item.positionId"
+                  :disabled="item.status == 1"
+                >
+                  <span>{{ item.positionName }}</span>
+                  <span v-if="form.defaultPositionId === item.positionId" class="position-default-badge">默认</span>
+                  <span v-if="positionOrgLabel(item)" class="position-option-tip">{{ positionOrgLabel(item) }}</span>
+                </el-option>
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+        </el-row>
+        <el-row>
+          <el-col :span="24">
             <el-form-item label="角色">
               <el-select v-model="form.roleIds" multiple placeholder="请选择角色">
                 <el-option v-for="item in roleOptions" :key="item.roleId" :label="item.roleName" :value="item.roleId" :disabled="item.status == 1"></el-option>
@@ -180,7 +237,8 @@
 </template>
 
 <script>
-import { listUser, getUser, delUser, addUser, updateUser, resetUserPwd, changeUserStatus, deptTreeSelect } from "@/api/system/user"
+import { listUser, getUser, delUser, addUser, updateUser, resetUserPwd, changeUserStatus, userOrgTree } from "@/api/system/user"
+import { configuredPositionSelect } from "@/api/system/position"
 import Treeselect from "@riophae/vue-treeselect"
 import "@riophae/vue-treeselect/dist/vue-treeselect.css"
 import TreePanel from "@/components/TreePanel"
@@ -212,10 +270,9 @@ export default {
       userList: null,
       // 弹出层标题
       title: "",
-      // 所有部门树选项
-      deptOptions: undefined,
-      // 过滤掉已禁用部门树选项
-      enabledDeptOptions: undefined,
+      // 左侧组织机构树（与最新组织树结构一致）
+      orgTreeOptions: [],
+      defaultExpandedOrgKeys: [],
       // 是否显示弹出层
       open: false,
       // 是否显示同步接口对话框
@@ -224,8 +281,12 @@ export default {
       initPassword: undefined,
       // 日期范围
       dateRange: [],
-      // 岗位选项
-      postOptions: [],
+      // 默认职位选项全集（来源：职位管理 → 配置人员 已绑定人员的职位，供列表列名称回显）
+      positionOptions: [],
+      // 当前编辑用户在职位管理中已配置的职位（默认职位下拉候选）
+      userPositionOptions: [],
+      // 职位关键词检索
+      positionKeyword: '',
       // 角色选项
       roleOptions: [],
       // 表单参数
@@ -235,16 +296,25 @@ export default {
         pageNum: 1,
         pageSize: 10,
         userName: undefined,
+        nickName: undefined,
+        enName: undefined,
+        empNo: undefined,
+        wecomId: undefined,
         phonenumber: undefined,
         status: undefined,
-        deptId: undefined
+        deptId: undefined,
+        orgNodeId: undefined,
+        userId: undefined
       },
       // 列信息
       columns: {
         userId: { label: '用户编号', visible: true },
-        userName: { label: '用户名称', visible: true },
-        nickName: { label: '用户昵称', visible: true },
+        userName: { label: '员工工号', visible: true },
+        nickName: { label: '员工姓名', visible: true },
+        enName: { label: '英文名称', visible: true },
+        wecomId: { label: '企业微信id', visible: true },
         deptName: { label: '部门', visible: true },
+        defaultPositionName: { label: '默认职位', visible: true },
         phonenumber: { label: '手机号码', visible: true },
         status: { label: '状态', visible: true },
         createTime: { label: '创建时间', visible: true }
@@ -252,11 +322,14 @@ export default {
       // 表单校验
       rules: {
         userName: [
-          { required: true, message: "用户名称不能为空", trigger: "blur" },
-          { min: 2, max: 20, message: '用户名称长度必须介于 2 和 20 之间', trigger: 'blur' }
+          { required: true, message: "员工工号不能为空", trigger: "blur" },
+          { min: 2, max: 20, message: '员工工号长度必须介于 2 和 20 之间', trigger: 'blur' }
         ],
         nickName: [
-          { required: true, message: "用户昵称不能为空", trigger: "blur" }
+          { required: true, message: "员工姓名不能为空", trigger: "blur" }
+        ],
+        wecomId: [
+          { max: 64, message: '企业微信id长度不能超过 64 个字符', trigger: 'blur' }
         ],
         email: [
           {
@@ -275,9 +348,22 @@ export default {
       }
     }
   },
+  computed: {
+    /** 默认职位下拉候选：仅当前用户在「职位管理 → 配置人员」中已配置的职位，叠加关键词检索 */
+    visiblePositionOptions() {
+      const kw = (this.positionKeyword || '').trim().toLowerCase()
+      if (!kw) return this.userPositionOptions
+      return this.userPositionOptions.filter(p => {
+        const text = [p.positionName, p.parentName, p.parentNameSnapshot, p.deptName, p.companyName, p.remark]
+          .filter(Boolean).join(' ').toLowerCase()
+        return text.includes(kw)
+      })
+    }
+  },
   created() {
     this.getList()
-    this.getDeptTree()
+    this.getOrgTree()
+    this.getPositionOptions()
     this.getConfigKey("sys.user.initPassword").then(response => {
       this.initPassword = response.msg
     })
@@ -292,28 +378,103 @@ export default {
         this.loading = false
       })
     },
-    /** 查询部门下拉树结构 */
-    getDeptTree() {
-      deptTreeSelect().then(response => {
-        this.deptOptions = response.data
-        this.enabledDeptOptions = this.filterDisabledDept(JSON.parse(JSON.stringify(response.data)))
+    /** 查询左侧组织机构树（与最新组织树结构完全一致，顶部增加「全部员工」入口） */
+    getOrgTree() {
+      userOrgTree().then(response => {
+        const tree = response.data || []
+        this.orgTreeOptions = [
+          { id: 'all', label: '全部员工', type: 'all', level: 0, selectable: true, children: [] },
+          ...tree
+        ]
+        this.defaultExpandedOrgKeys = tree.filter(n => n.level === 1).map(n => n.id)
       })
     },
-    // 过滤禁用的部门
-    filterDisabledDept(deptList) {
-      return deptList.filter(dept => {
-        if (dept.disabled) {
-          return false
-        }
-        if (dept.children && dept.children.length) {
-          dept.children = this.filterDisabledDept(dept.children)
-        }
-        return true
+    // 组织树节点图标：全部/公司/部门/职位/人员分层区分
+    orgNodeIcon(data) {
+      switch (data.type) {
+        case 'all': return 'el-icon-user-solid'
+        case 'company': return 'el-icon-office-building'
+        case 'dept': return 'el-icon-folder'
+        case 'position': return 'el-icon-document'
+        case 'user': return 'el-icon-user'
+        default:
+          return data.children && data.children.length ? 'el-icon-folder' : 'el-icon-document'
+      }
+    },
+    /** 加载默认职位列表全集（仅「职位管理 → 配置人员」中配置过人员的职位，用于列表名称回显） */
+    getPositionOptions() {
+      return configuredPositionSelect().then(response => {
+        this.positionOptions = response.data || []
       })
     },
-    // 节点单击事件
+    /** 加载当前编辑用户已配置的职位（默认职位下拉候选） */
+    loadUserPositionOptions(userId) {
+      this.positionKeyword = ''
+      if (userId == null) {
+        this.userPositionOptions = []
+        return Promise.resolve()
+      }
+      return configuredPositionSelect(userId).then(response => {
+        const options = response.data || []
+        this.userPositionOptions = options
+        if (this.form.defaultPositionId != null && options.length && !options.some(p => p.positionId === this.form.defaultPositionId)) {
+          this.$set(this.form, 'defaultPositionId', undefined)
+        }
+      }).catch(() => {
+        this.userPositionOptions = []
+      })
+    },
+    // 默认职位选项右侧：当前职位对应的公司与部门
+    positionOrgLabel(item) {
+      if (!item) return ''
+      return [item.companyName, item.deptName].filter(Boolean).join(' / ')
+    },
+    // 用户列表默认职位展示名称
+    defaultPositionName(row) {
+      if (!row || row.defaultPositionId == null) return ''
+      const item = this.positionOptions.find(p => p.positionId === row.defaultPositionId)
+      return item ? item.positionName : ''
+    },
+    // 默认职位关键词实时模糊检索（Element UI filter-method 回调）
+    handlePositionKeyword(query) {
+      this.positionKeyword = query || ''
+    },
+    // 表单「归属部门」选择最新组织树节点：同步映射旧 dept_id 以兼容数据范围权限
+    handleOrgNodeSelect(node) {
+      if (!node) return
+      if (node.queryDeptId) {
+        this.form.deptId = node.queryDeptId
+      } else if (!this.form.userId) {
+        this.form.deptId = undefined
+      }
+    },
+    findOrgNode(nodes, id) {
+      for (const node of nodes || []) {
+        if (node.id === id) return node
+        const hit = this.findOrgNode(node.children, id)
+        if (hit) return hit
+      }
+      return null
+    },
+    findOrgNodeByLegacyDeptId(nodes, deptId) {
+      for (const node of nodes || []) {
+        if (node.queryDeptId === deptId) return node.id
+        const hit = this.findOrgNodeByLegacyDeptId(node.children, deptId)
+        if (hit) return hit
+      }
+      return undefined
+    },
+    // 节点单击事件：按最新组织树节点及其子树筛选用户列表；「全部员工」清空组织筛选
     handleNodeClick(data) {
-      this.queryParams.deptId = data.id
+      if (data.id === 'all') {
+        this.queryParams.orgNodeId = undefined
+        this.queryParams.deptId = undefined
+        this.queryParams.userId = undefined
+      } else {
+        this.queryParams.orgNodeId = data.id
+        this.queryParams.deptId = undefined
+        this.queryParams.userId = undefined
+      }
       this.handleQuery()
     },
     // 用户状态修改
@@ -337,8 +498,11 @@ export default {
       this.form = {
         userId: undefined,
         deptId: undefined,
+        orgNodeId: undefined,
+        defaultPositionId: undefined,
         userName: undefined,
         nickName: undefined,
+        wecomId: undefined,
         password: undefined,
         phonenumber: undefined,
         email: undefined,
@@ -348,6 +512,8 @@ export default {
         postIds: [],
         roleIds: []
       }
+      this.positionKeyword = ''
+      this.userPositionOptions = []
       this.resetForm("form")
     },
     /** 搜索按钮操作 */
@@ -360,6 +526,8 @@ export default {
       this.dateRange = []
       this.resetForm("queryForm")
       this.queryParams.deptId = undefined
+      this.queryParams.orgNodeId = undefined
+      this.queryParams.userId = undefined
       this.$refs.deptTreeRef.setCurrentKey(null)
       this.handleQuery()
     },
@@ -399,13 +567,18 @@ export default {
       const userId = row.userId || this.ids
       getUser(userId).then(response => {
         this.form = response.data
+        if (!this.form.orgNodeId && this.form.deptId) {
+          this.$set(this.form, "orgNodeId", this.findOrgNodeByLegacyDeptId(this.orgTreeOptions, this.form.deptId))
+        }
         this.postOptions = response.posts
         this.roleOptions = response.roles
         this.$set(this.form, "postIds", response.postIds)
+        this.$set(this.form, "defaultPositionId", response.data.defaultPositionId || undefined)
         this.$set(this.form, "roleIds", response.roleIds)
         this.open = true
         this.title = "修改用户"
         this.form.password = ""
+        this.loadUserPositionOptions(Array.isArray(userId) ? userId[0] : userId)
       })
     },
     /** 重置密码按钮操作 */
@@ -492,5 +665,67 @@ export default {
     background-color: #fff;
     border-color: #1677ff;
   }
+}
+
+/* 左侧组织机构树四层图标配色（仅用户管理页生效） */
+.tree-sidebar-manage-wrap {
+  ::v-deep .el-icon-office-building.node-icon {
+    color: #409eff !important;
+  }
+  ::v-deep .el-icon-folder.node-icon {
+    color: #f5a623 !important;
+  }
+  ::v-deep .el-icon-user.node-icon {
+    color: #909399 !important;
+  }
+}
+
+/* 用户表单选择框加宽：归属部门树、职位、角色均整行显示 */
+.user-edit-dialog {
+  ::v-deep .el-form-item__content {
+    .el-select,
+    .vue-treeselect {
+      width: 100%;
+    }
+    .vue-treeselect__control {
+      min-height: 32px;
+      width: 100%;
+    }
+    .vue-treeselect__single-value,
+    .vue-treeselect__placeholder {
+      line-height: 30px;
+    }
+  }
+}
+
+/* 默认职位下拉项右侧：公司 / 部门 */
+.position-option-tip {
+  float: right;
+  margin-left: 12px;
+  color: #909399;
+  font-size: 12px;
+  max-width: 460px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 当前用户的默认职位标记 */
+.position-default-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #409EFF;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  vertical-align: middle;
+}
+</style>
+
+<style lang="scss">
+/* 默认职位下拉弹层加宽，便于阅读职位名与公司/部门 */
+.user-position-select-popper {
+  min-width: 680px !important;
 }
 </style>

@@ -58,6 +58,12 @@ public class FlowTaskDto implements Serializable {
     @ApiModelProperty("申请者公司（部门树顶级节点）名称")
     private String startCompanyName;
 
+    @ApiModelProperty("发起时确认的职位身份（公司-部门-职位）")
+    private String startIdentity;
+
+    @ApiModelProperty("发起时确认的职位名称")
+    private String startPositionName;
+
     @ApiModelProperty("申请日期（流程发起时间）")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date applyTime;
@@ -134,5 +140,11 @@ public class FlowTaskDto implements Serializable {
     @ApiModelProperty("当前用户在该流程中最近一次处理的时间")
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private Date myFinishTime;
+
+    @ApiModelProperty("是否为代办授权任务（代理人代授权人办理）")
+    private Boolean delegated;
+
+    @ApiModelProperty("代办来源：授权人名称")
+    private String delegatedFromName;
 
 }

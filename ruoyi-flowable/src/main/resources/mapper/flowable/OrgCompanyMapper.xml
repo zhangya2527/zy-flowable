@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.OrgCompanyMapper">
+
+    <resultMap type="com.ruoyi.flowable.domain.OrgCompany" id="OrgCompanyResult">
+        <result property="id"              column="id"/>
+        <result property="compName"        column="comp_name"/>
+        <result property="parentId"        column="parent_id"/>
+        <result property="parentName"      column="parent_name"/>
+        <result property="ancestors"       column="ancestors"/>
+        <result property="grade"           column="grade"/>
+        <result property="companyTypeName" column="company_type_name"/>
+        <result property="compCode"        column="comp_code"/>
+        <result property="areaName"        column="area_name"/>
+        <result property="status"          column="status"/>
+        <result property="morder"          column="morder"/>
+        <result property="createBy"        column="create_by"/>
+        <result property="createTime"      column="create_time"/>
+        <result property="updateBy"        column="update_by"/>
+        <result property="updateTime"      column="update_time"/>
+        <result property="remark"          column="remark"/>
+    </resultMap>
+
+    <sql id="selectOrgCompanyVo">
+        select id, comp_name, parent_id, parent_name, ancestors, grade, company_type_name,
+               comp_code, area_name, status, morder, create_by, create_time, update_by, update_time, remark
+        from org_company
+    </sql>
+
+    <select id="selectOrgCompanyList" parameterType="com.ruoyi.flowable.domain.OrgCompany"
+            resultMap="OrgCompanyResult">
+        <include refid="selectOrgCompanyVo"/>
+        <where>
+            <if test="compName != null and compName != ''">
+                and comp_name like concat('%', #{compName}, '%')
+            </if>
+            <if test="parentId != null"> and parent_id = #{parentId}</if>
+            <if test="parentName != null and parentName != ''">
+                and parent_name like concat('%', #{parentName}, '%')
+            </if>
+            <if test="grade != null"> and grade = #{grade}</if>
+            <if test="status != null and status != ''"> and status = #{status}</if>
+            <if test="areaName != null and areaName != ''"> and area_name = #{areaName}</if>
+        </where>
+        order by grade, morder, comp_code, id
+    </select>
+
+    <select id="selectOrgCompanyById" parameterType="Long" resultMap="OrgCompanyResult">
+        <include refid="selectOrgCompanyVo"/>
+        where id = #{id}
+    </select>
+
+    <select id="selectOrgCompanyByName" parameterType="String" resultMap="OrgCompanyResult">
+        <include refid="selectOrgCompanyVo"/>
+        where comp_name = #{compName}
+        limit 1
+    </select>
+
+    <select id="selectMaxOrgCompanyId" resultType="Long">
+        select max(id) from org_company
+    </select>
+
+    <select id="countChildrenByParentId" parameterType="Long" resultType="int">
+        select count(1) from org_company where parent_id = #{parentId}
+    </select>
+
+    <insert id="insertOrgCompany" parameterType="com.ruoyi.flowable.domain.OrgCompany">
+        insert into org_company
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            id, comp_name,
+            <if test="parentId != null">parent_id,</if>
+            <if test="parentName != null">parent_name,</if>
+            <if test="ancestors != null">ancestors,</if>
+            <if test="grade != null">grade,</if>
+            <if test="companyTypeName != null">company_type_name,</if>
+            <if test="compCode != null">comp_code,</if>
+            <if test="areaName != null">area_name,</if>
+            <if test="status != null">status,</if>
+            <if test="morder != null">morder,</if>
+            <if test="createBy != null">create_by,</if>
+            <if test="createTime != null">create_time,</if>
+            <if test="remark != null">remark,</if>
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            #{id}, #{compName},
+            <if test="parentId != null">#{parentId},</if>
+            <if test="parentName != null">#{parentName},</if>
+            <if test="ancestors != null">#{ancestors},</if>
+            <if test="grade != null">#{grade},</if>
+            <if test="companyTypeName != null">#{companyTypeName},</if>
+            <if test="compCode != null">#{compCode},</if>
+            <if test="areaName != null">#{areaName},</if>
+            <if test="status != null">#{status},</if>
+            <if test="morder != null">#{morder},</if>
+            <if test="createBy != null">#{createBy},</if>
+            <if test="createTime != null">#{createTime},</if>
+            <if test="remark != null">#{remark},</if>
+        </trim>
+    </insert>
+
+    <update id="updateOrgCompany" parameterType="com.ruoyi.flowable.domain.OrgCompany">
+        update org_company
+        <trim prefix="SET" suffixOverrides=",">
+            <if test="compName != null">comp_name = #{compName},</if>
+            <if test="parentId != null">parent_id = #{parentId},</if>
+            <if test="parentName != null">parent_name = #{parentName},</if>
+            <if test="ancestors != null">ancestors = #{ancestors},</if>
+            <if test="grade != null">grade = #{grade},</if>
+            <if test="companyTypeName != null">company_type_name = #{companyTypeName},</if>
+            <if test="compCode != null">comp_code = #{compCode},</if>
+            <if test="areaName != null">area_name = #{areaName},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="morder != null">morder = #{morder},</if>
+            <if test="remark != null">remark = #{remark},</if>
+            <if test="updateBy != null">update_by = #{updateBy},</if>
+            <if test="updateTime != null">update_time = #{updateTime},</if>
+        </trim>
+        where id = #{id}
+    </update>
+
+    <update id="updateParentNameByParentId">
+        update org_company
+        set parent_name = #{company.parentName},
+            update_time = now()
+        where parent_id = #{parentId}
+    </update>
+
+    <delete id="deleteOrgCompanyById" parameterType="Long">
+        delete from org_company where id = #{id}
+    </delete>
+</mapper>

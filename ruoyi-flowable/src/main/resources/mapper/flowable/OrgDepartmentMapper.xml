@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.flowable.mapper.OrgDepartmentMapper">
+
+    <resultMap type="com.ruoyi.flowable.domain.OrgDepartment" id="OrgDepartmentResult">
+        <result property="id"         column="id"/>
+        <result property="deptName"   column="dept_name"/>
+        <result property="deptNameEn" column="dept_name_en"/>
+        <result property="pdeptName"  column="pdept_name"/>
+        <result property="companyId"  column="company_id"/>
+        <result property="companyName" column="company_name"/>
+        <result property="grade"      column="grade"/>
+        <result property="morder"     column="morder"/>
+        <result property="deptCode"   column="dept_code"/>
+        <result property="fullName"   column="full_name"/>
+        <result property="leader"     column="leader"/>
+        <result property="createBy"   column="create_by"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateBy"   column="update_by"/>
+        <result property="updateTime" column="update_time"/>
+        <result property="remark"     column="remark"/>
+    </resultMap>
+
+    <sql id="selectOrgDepartmentVo">
+        select id, dept_name, dept_name_en, pdept_name, company_id, company_name,
+               grade, morder, dept_code, full_name, leader,
+               create_by, create_time, update_by, update_time, remark
+        from org_department
+    </sql>
+
+    <select id="selectOrgDepartmentList" parameterType="com.ruoyi.flowable.domain.OrgDepartment"
+            resultMap="OrgDepartmentResult">
+        <include refid="selectOrgDepartmentVo"/>
+        <where>
+            <if test="deptName != null and deptName != ''">
+                and dept_name like concat('%', #{deptName}, '%')
+            </if>
+            <if test="deptNameEn != null and deptNameEn != ''">
+                and dept_name_en like concat('%', #{deptNameEn}, '%')
+            </if>
+            <if test="pdeptName != null and pdeptName != ''">
+                and pdept_name like concat('%', #{pdeptName}, '%')
+            </if>
+            <if test="companyId != null"> and company_id = #{companyId}</if>
+            <if test="companyName != null and companyName != ''">
+                and company_name like concat('%', #{companyName}, '%')
+            </if>
+            <if test="grade != null"> and grade = #{grade}</if>
+        </where>
+        order by company_id, morder, id
+    </select>
+
+    <select id="selectOrgDepartmentById" parameterType="Long" resultMap="OrgDepartmentResult">
+        <include refid="selectOrgDepartmentVo"/>
+        where id = #{id}
+    </select>
+
+    <select id="selectMaxOrgDepartmentId" resultType="Long">
+        select max(id) from org_department
+    </select>
+
+    <select id="countByCompanyId" parameterType="Long" resultType="int">
+        select count(1) from org_department where company_id = #{companyId}
+    </select>
+
+    <insert id="insertOrgDepartment" parameterType="com.ruoyi.flowable.domain.OrgDepartment">
+        insert into org_department
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            id, dept_name,
+            <if test="deptNameEn != null">dept_name_en,</if>
+            <if test="pdeptName != null">pdept_name,</if>
+            <if test="companyId != null">company_id,</if>
+            <if test="companyName != null">company_name,</if>
+            <if test="grade != null">grade,</if>
+            <if test="morder != null">morder,</if>
+            <if test="deptCode != null">dept_code,</if>
+            <if test="fullName != null">full_name,</if>
+            <if test="leader != null">leader,</if>
+            <if test="createBy != null">create_by,</if>
+            <if test="createTime != null">create_time,</if>
+            <if test="remark != null">remark,</if>
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            #{id}, #{deptName},
+            <if test="deptNameEn != null">#{deptNameEn},</if>
+            <if test="pdeptName != null">#{pdeptName},</if>
+            <if test="companyId != null">#{companyId},</if>
+            <if test="companyName != null">#{companyName},</if>
+            <if test="grade != null">#{grade},</if>
+            <if test="morder != null">#{morder},</if>
+            <if test="deptCode != null">#{deptCode},</if>
+            <if test="fullName != null">#{fullName},</if>
+            <if test="leader != null">#{leader},</if>
+            <if test="createBy != null">#{createBy},</if>
+            <if test="createTime != null">#{createTime},</if>
+            <if test="remark != null">#{remark},</if>
+        </trim>
+    </insert>
+
+    <update id="updateOrgDepartment" parameterType="com.ruoyi.flowable.domain.OrgDepartment">
+        update org_department
+        <trim prefix="SET" suffixOverrides=",">
+            <if test="deptName != null">dept_name = #{deptName},</if>
+            <if test="deptNameEn != null">dept_name_en = #{deptNameEn},</if>
+            <if test="pdeptName != null">pdept_name = #{pdeptName},</if>
+            <if test="companyId != null">company_id = #{companyId},</if>
+            <if test="companyName != null">company_name = #{companyName},</if>
+            <if test="grade != null">grade = #{grade},</if>
+            <if test="morder != null">morder = #{morder},</if>
+            <if test="deptCode != null">dept_code = #{deptCode},</if>
+            <if test="fullName != null">full_name = #{fullName},</if>
+            <if test="leader != null">leader = #{leader},</if>
+            <if test="remark != null">remark = #{remark},</if>
+            <if test="updateBy != null">update_by = #{updateBy},</if>
+            <if test="updateTime != null">update_time = #{updateTime},</if>
+        </trim>
+        where id = #{id}
+    </update>
+
+    <update id="updateOrgDepartmentByCompanyId">
+        update org_department
+        set company_name = #{department.companyName},
+            update_time = now()
+        where company_id = #{companyId}
+    </update>
+
+    <delete id="deleteOrgDepartmentById" parameterType="Long">
+        delete from org_department where id = #{id}
+    </delete>
+</mapper>

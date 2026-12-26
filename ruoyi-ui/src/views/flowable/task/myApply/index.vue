@@ -84,6 +84,12 @@
           <span v-else style="color:#c0c4cc;">—</span>
         </template>
       </el-table-column>
+      <el-table-column label="发起身份" align="left" prop="startIdentity" min-width="220" :show-overflow-tooltip="true">
+        <template slot-scope="scope">
+          <span v-if="scope.row.startIdentity">{{ scope.row.startIdentity }}</span>
+          <span v-else style="color:#c0c4cc;">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="当前参与者" align="center" prop="assigneeName" width="130">
         <template slot-scope="scope">
           <span v-if="scope.row.assigneeName">{{ scope.row.assigneeName }}</span>

@@ -88,6 +88,24 @@ public class SysAiModelConfigServiceImpl implements ISysAiModelConfigService
     }
 
     @Override
+    public SysAiModelConfig selectVisionConfigForUse()
+    {
+        SysAiModelConfig config = aiModelConfigMapper.selectVisionConfig();
+        if (config == null)
+        {
+            return null;
+        }
+        String plain = AiKeyCipher.decrypt(config.getApiKey());
+        if (StringUtils.isEmpty(plain))
+        {
+            log.warn("视觉模型配置[{}]的密钥无法解密，请在配置页面重新填写密钥", config.getConfigName());
+            return null;
+        }
+        config.setApiKey(plain);
+        return config;
+    }
+
+    @Override
     public boolean checkConfigNameUnique(SysAiModelConfig config)
     {
         Long configId = config.getConfigId() == null ? -1L : config.getConfigId();
@@ -111,8 +129,8 @@ public class SysAiModelConfigServiceImpl implements ISysAiModelConfigService
         normalize(config);
 
         boolean firstEnabled = aiModelConfigMapper.countEnabled() == 0;
-        // 停用的配置不允许作为默认；第一条启用配置自动成为默认
-        if (STATUS_DISABLED.equals(config.getStatus()))
+        // 停用或视觉用途的配置不允许作为默认；仅第一条启用的对话配置自动成为默认
+        if (STATUS_DISABLED.equals(config.getStatus()) || "vision".equalsIgnoreCase(config.getModelType()))
         {
             config.setIsDefault(NO);
         }
@@ -335,6 +353,21 @@ public class SysAiModelConfigServiceImpl implements ISysAiModelConfigService
         if (StringUtils.isEmpty(config.getPlatform()))
         {
             config.setPlatform("deepseek");
+        }
+        if (StringUtils.isEmpty(config.getModelType()))
+        {
+            config.setModelType("chat");
+        }
+        config.setModelType(config.getModelType().trim());
+        // 视觉模型不参与「全局默认」竞争，避免清掉现有对话模型的默认配置
+        if ("vision".equalsIgnoreCase(config.getModelType()))
+        {
+            config.setModelType("vision");
+            config.setIsDefault(NO);
+        }
+        else
+        {
+            config.setModelType("chat");
         }
         config.setConfigName(config.getConfigName() == null ? null : config.getConfigName().trim());
         config.setBaseUrl(trimEnd(config.getBaseUrl()));
